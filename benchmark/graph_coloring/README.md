@@ -1,11 +1,13 @@
 # Matrix assembly benchmarks
 
-The [basis-function baseline](results/basis_function.md) measures the existing
-threaded loops in `fillz` and `filly`. Use **assembly time** to compare loop
+The three reports cover [A, the basis-function baseline](results/basis_function.md),
+[B, unique face pairs with locking](results/face_locking.md), and
+[C, source faces with locking](results/source_face_locking.md).
+Use **assembly time** to compare loop
 implementations. Use **full fill time** to see how much the change matters
 when spatial integrals must also be recomputed. Neither includes a solve.
 
-For the 2,990-RWG strip at normal incidence, assembly took 860.0 ms on
+For the 2,990-RWG strip at normal incidence, baseline assembly took 860.0 ms on
 one thread and 96.4 ms on 28 threads (8.92× speedup). At 28 threads
 assembly accounted for about half of the 191.4 ms full fill. The disk
 spent only 25.8 ms of 691.0 ms in assembly at that thread count. The strip
@@ -66,7 +68,18 @@ julia --startup-file=no --project=. "$dir/summarize.jl" "$dir/results/$label.md"
 - Each case runs once to warm up the full path. Any subsequent fill with
   nonzero Julia compilation time is discarded. Five accepted samples are
   retained. Each computes the spatial and spectral integrals anew, using
-  previously allocated arrays. Garbage collection is enabled.
+  previously allocated integral arrays. Garbage collection is enabled.
+- In C, `assembly_ms` covers all three phases below. Each sample includes
+  the cost of allocating the face data and any local interaction table.
+  The phase timers round to 0.001 ms. The runner checks their sum against
+  the combined timer before saving a sample.
+  - `face_setup_ms` covers vertices in meters, basis indices, signs and phases.
+  - `precompute_ms` covers the 3×3 blocks for unique face pairs with
+    `fufp=true`. With `fufp=false` this phase skips table construction.
+  - `global_fill_ms` covers the source-face loop, including any on-demand
+    block calculations, contribution buffering and locked matrix updates.
+- For C, `fillzy_blob` is the output of `git hash-object src/FillZY.jl`.
+  This identifies the exact solver file even when it differs from Git HEAD.
 - The assembly, spatial and spectral columns come from PSSFSS's in-memory
   log messages, rounded to 0.1 ms. Treat speedups for very short fills
   cautiously. Full fill time is measured independently with `@timed` and

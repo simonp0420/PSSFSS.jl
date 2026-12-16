@@ -33,17 +33,36 @@ function summarize(io, files)
 
     println(io, "# Matrix fill results\n")
     println(io, "PSSFSS `$revision` · Julia $julia · $cpu · $samples samples per configuration\n")
+    split_timing = hasproperty(first(rows), :fillzy_blob)
+    if split_timing
+        blob = only(unique(r.fillzy_blob for r in rows))
+        println(io, "Git HEAD above is the base revision. Tested `src/FillZY.jl` blob `$blob`.\n")
+        println(io, "Assembly includes face setup, local block precomputation and global assembly. ",
+                "For on-demand cases global assembly includes block evaluation. ",
+                "Phase medians need not sum to the median of the combined times.\n")
+    end
     println(io, "Columns give the number of Julia worker threads. Speedup uses the one-thread median.\n")
-    for (title, field, speedup) in (("Median assembly time (ms)", :assembly_ms, false),
-                                     ("Assembly speedup", :assembly_ms, true),
-                                     ("Median full fill time (ms)", :total_ms, false))
+    tables = [("Median assembly time (ms)", :assembly_ms, false),
+              ("Assembly speedup", :assembly_ms, true),
+              ("Median full fill time (ms)", :total_ms, false)]
+    if split_timing
+        append!(tables, [("Median face setup (ms)", :face_setup_ms, false),
+                         ("Median local block precomputation (ms)", :precompute_ms, false),
+                         ("Median global matrix assembly (ms)", :global_fill_ms, false)])
+    end
+    for (title, field, speedup) in tables
         println(io, "## $title\n")
         println(io, "| Case | RWGs | ", join(threads, " | "), " |")
         println(io, "|:---|---:|", repeat("---:|", length(threads)))
         for n in names
             times = [median([r[field] for r in groups[n, t]]) for t in threads]
-            values = speedup ? [@sprintf("%.2f×", times[1]/v) for v in times] :
-                               [@sprintf("%.1f", v) for v in times]
+            values = if speedup
+                [@sprintf("%.2f×", times[1]/v) for v in times]
+            elseif field in (:face_setup_ms, :precompute_ms, :global_fill_ms)
+                [@sprintf("%.3f", v) for v in times]
+            else
+                [@sprintf("%.1f", v) for v in times]
+            end
             println(io, "| `$n` | ", first(groups[n, 1]).rwgs, " | ", join(values, " | "), " |")
         end
         println(io)

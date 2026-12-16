@@ -24,7 +24,7 @@ function prepare(case)
     return (k0, u, layers, s, ψ₁, ψ₂, sheet, rwg)
 end
 
-# Read the production timers without modifying the assembly loops or writing logs to disk.
+# Capture the production timers in memory.
 function milliseconds(logger, label)
     msg = only(r.message for r in logger.logs if r.level == FileLevel && occursin(label, r.message))
     return round(1000 * parse(Float64, first(split(msg))); digits=3)
@@ -40,11 +40,17 @@ function sample(fillfn, args)
     iszero(stats.compile_time) || return nothing
     spatial = milliseconds(logger, "seconds for spatial face integrals")
     spectral = milliseconds(logger, "seconds for spectral face integrals")
+    setup = milliseconds(logger, "seconds for face setup")
+    precompute = milliseconds(logger, "seconds for local interaction precomputation")
+    global_fill = milliseconds(logger, "seconds for global matrix assembly")
     assembly = milliseconds(logger, "seconds to fill")
-    return (; spatial, spectral, assembly, total=1000stats.time, gc=1000stats.gctime)
+    # Combined timing rounds to 0.1 ms and each phase to 0.001 ms.
+    abs(assembly - (setup + precompute + global_fill)) <= 0.052 || error("Inconsistent assembly timers")
+    return (; spatial, spectral, setup, precompute, global_fill, assembly,
+            total=1000stats.time, gc=1000stats.gctime)
 end
 
-function measure(io, name, case, nsamples, revision)
+function measure(io, name, case, nsamples, revision, fillzy_blob)
     args = prepare(case)
     (; sheet, GHz, θ, ϕ) = case
     rwg = last(args)
@@ -64,7 +70,8 @@ function measure(io, name, case, nsamples, revision)
         push!(times, t.assembly)
         row = (revision, VERSION, Sys.CPU_NAME, Threads.nthreads(), name, nameof(fillfn),
                GHz, θ, ϕ, facecount(sheet), nbf, sheet.fufp, rwg.nufp, length(times),
-               t.spatial, t.spectral, t.assembly, t.total, t.gc, magnitude)
+               t.spatial, t.spectral, t.assembly, t.total, t.gc, t.setup, t.precompute,
+               t.global_fill, fillzy_blob, magnitude)
         println(io, join(row, ','))
         length(times) == nsamples && break
     end
@@ -78,15 +85,16 @@ function run_suite(output; nsamples=5, names=keys(CASES))
     root = normpath(joinpath(@__DIR__, "..", ".."))
     samefile(pkgdir(PSSFSS), root) || error("Run with --project=. from the PSSFSS root")
     revision = readchomp(`git -C $root rev-parse HEAD`)
+    fillzy_blob = readchomp(`git -C $root hash-object src/FillZY.jl`)
     BLAS.set_num_threads(1)
     mkpath(dirname(abspath(output)))
     isfile(output) && error("Choose a new path to preserve existing results: $output")
     open(output, "w") do io
         println(io, "commit,julia,cpu,threads,case,fill,frequency_GHz,theta_deg,phi_deg," *
                     "faces,rwgs,fufp,unique_pairs,sample,spatial_ms,spectral_ms,assembly_ms," *
-                    "total_ms,gc_ms,matrix_norm")
+                    "total_ms,gc_ms,face_setup_ms,precompute_ms,global_fill_ms,fillzy_blob,matrix_norm")
         for name in names
-            measure(io, name, CASES[name](), nsamples, revision)
+            measure(io, name, CASES[name](), nsamples, revision, fillzy_blob)
         end
     end
 end
