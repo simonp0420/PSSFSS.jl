@@ -74,7 +74,53 @@ mutable struct RWGData
     bfftstore::Array{SArray{Tuple{2},ComplexF64,1,2},3} # Basis function Fourier Transforms
 
     nufp::Int  # Number of unique face pairs.
+    face_colors::Vector{Vector{Int}}  # Source faces with disjoint RWG supports, grouped by color.
 end # mutable struct
+
+"""
+    color_faces(bff, nface)
+
+Greedily assign each face to the smallest available group in mesh order.
+Each RWG joins its two supporting faces, including across periodic boundaries.
+At most three edges can constrain a triangle, so four colors suffice.
+"""
+function color_faces(bff, nface)
+    # Only earlier neighbors can constrain a face when it is visited.
+    earlier = Matrix{Int}(undef, 3, nface)
+    degree = zeros(Int, nface)
+    for bf in axes(bff, 2)
+        lo, hi = minmax(bff[1, bf], bff[2, bf])
+        lo == hi && error("RWG $bf has identical support faces")
+        degree[hi] += 1
+        earlier[degree[hi], hi] = lo
+    end
+
+    groups = [Int[] for _ in 1:4]
+    colors = Vector{Int}(undef, nface)
+    blocked = zeros(Int, 4)  # Last face for which this color was unavailable.
+    for face in 1:nface
+        for k in 1:degree[face]
+            blocked[colors[earlier[k, face]]] = face
+        end
+        best = 0
+        for c in 1:4
+            blocked[c] == face && continue
+            if best == 0 || length(groups[c]) < length(groups[best])
+                best = c
+            end
+        end
+        colors[face] = best
+        push!(groups[best], face)
+    end
+    return filter!(!isempty, groups)
+end
+
+# Both setup_rwg paths use this constructor. Colors depend only on the mesh
+# and are reused across frequencies and scan angles.
+function RWGData(bfe, bff, ebf, eci, ufpm, ufp2fp, zorymat, rhs, bfftstore, nufp)
+    groups = color_faces(bff, size(ufpm, 1))
+    return RWGData(bfe, bff, ebf, eci, ufpm, ufp2fp, zorymat, rhs, bfftstore, nufp, groups)
+end
 
 
 """

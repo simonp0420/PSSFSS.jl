@@ -7,7 +7,7 @@ export fillz, filly
 
 
 using Statistics: mean
-using StaticArrays: SMatrix, MMatrix, MVector, @SVector, SVector
+using StaticArrays: SMatrix, MMatrix, @SVector, SVector
 using OffsetArrays
 using MetalSurfaceImpedance: Zsurface
 using Unitful # for ustrip and u"m"
@@ -20,15 +20,11 @@ using PSSFSS.PGF: c3_calc, d3_calc
 using PSSFSS.Zint: zint, filljk!, vtxcrd
 using PSSFSS.PGF: electric_modal_sum_funcs, magnetic_modal_sum_funcs
 using PSSFSS.Log: @logfile
-using OhMyThreads: @local, @tasks, @set, DynamicScheduler
+using OhMyThreads: @tasks, @set, DynamicScheduler
 
 const next = (2, 3, 1)
 const prev = (3, 1, 2)
 const third = SMatrix{3,3}([0 3 2; 3 0 1; 2 1 0])
-
-# A face pair contributes up to three source edges × three match edges.
-# Buffer only active RWGs so the lock protects just the matrix updates.
-const FaceUpdates = MVector{9,Tuple{Int,Int,ComplexF64}}
 
 @inline function edge_flag(rwg, face, edge, bf, floquet_factor)
     phase = floquet_factor[rwg.eci[edge]]
@@ -106,38 +102,31 @@ end
 # case each block is used once, so avoid storing an O(nface²) table.
 function scatter_interactions!(sheet, rwg, vertices, edges, interactions, u, coeffs, Zs)
     matrix = rwg.zorymat
-    spinlock = Threads.SpinLock()
-    nchunks = 2 * Threads.nthreads()
-    @tasks for sf in eachindex(vertices)
-        @set scheduler = DynamicScheduler(; nchunks)
-        @local updates = FaceUpdates(undef)
-        source = edges[sf]
-        for mf in eachindex(vertices)
-            match = edges[mf]
-            iufp = rwg.ufpm[mf, sf]
-            if isnothing(interactions)
-                block = local_interaction(sheet, iufp, vertices[sf], vertices[mf], u, coeffs, Zs, mf == sf)
-            else
-                block = interactions[iufp]
-            end
-
-            count = 0
-            for j in 1:3
-                sbf = source.bfs[j]
-                iszero(sbf) && continue
-                for i in 1:3
-                    mbf = match.bfs[i]
-                    iszero(mbf) && continue
-                    value = conj(match.flags[i]) * source.flags[j] * block[i, j]
-                    count += 1
-                    updates[count] = (mbf, sbf, value)
+    # Same-color source faces share no basis functions, so each task owns
+    # distinct matrix columns. Finish the whole group before the next color.
+    for group in rwg.face_colors
+        nchunks = min(length(group), 2 * Threads.nthreads())
+        @tasks for sf in group
+            @set scheduler = DynamicScheduler(; nchunks)
+            source = edges[sf]
+            for mf in eachindex(vertices)
+                match = edges[mf]
+                iufp = rwg.ufpm[mf, sf]
+                if isnothing(interactions)
+                    block = local_interaction(sheet, iufp, vertices[sf], vertices[mf],
+                                              u, coeffs, Zs, mf == sf)
+                else
+                    block = interactions[iufp]
                 end
-            end
-            iszero(count) && continue
-            Base.@lock spinlock begin
-                @inbounds for k in 1:count
-                    row, col, value_k = updates[k]
-                    matrix[row, col] += value_k
+
+                for j in 1:3
+                    sbf = source.bfs[j]
+                    iszero(sbf) && continue
+                    for i in 1:3
+                        mbf = match.bfs[i]
+                        iszero(mbf) && continue
+                        matrix[mbf, sbf] += conj(match.flags[i]) * source.flags[j] * block[i, j]
+                    end
                 end
             end
         end
@@ -156,11 +145,11 @@ function assemble!(sheet, rwg, u, units_per_meter, floquet_factor, coeffs, Zs)
     matrix = scatter_interactions!(sheet, rwg, vertices, edges, interactions, u, coeffs, Zs)
     t3 = time_ns()
 
-    # Preserve the combined timer for comparisons with both earlier implementations.
+    # Preserve the combined timer for comparisons with earlier implementations.
     @logfile "      $(round((t1 - t0) / 1e9; digits=6)) seconds for face setup"
     @logfile "      $(round((t2 - t1) / 1e9; digits=6)) seconds for local interaction precomputation"
     @logfile "      $(round((t3 - t2) / 1e9; digits=6)) seconds for global matrix assembly"
-    tsec = round((t3 - t0) / 1e9; digits=tdigits)
+    tsec = round((t3 - t0) / 1e9; digits=6)
     @logfile "      $tsec seconds to fill $(size(matrix,1)) × $(size(matrix,2)) matrix entries"
     return matrix
 end

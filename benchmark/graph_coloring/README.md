@@ -1,8 +1,9 @@
 # Matrix assembly benchmarks
 
-The three reports cover [A, the basis-function baseline](results/basis_function.md),
-[B, unique face pairs with locking](results/face_locking.md), and
-[C, source faces with locking](results/source_face_locking.md).
+The four reports cover [A, the basis-function baseline](results/basis_function.md),
+[B, unique face pairs with locking](results/face_locking.md),
+[C, source faces with locking](results/source_face_locking.md), and
+[D, colored source faces](results/colored.md).
 Use **assembly time** to compare loop
 implementations. Use **full fill time** to see how much the change matters
 when spatial integrals must also be recomputed. Neither includes a solve.
@@ -69,7 +70,7 @@ julia --startup-file=no --project=. "$dir/summarize.jl" "$dir/results/$label.md"
   nonzero Julia compilation time is discarded. Five accepted samples are
   retained. Each computes the spatial and spectral integrals anew, using
   previously allocated integral arrays. Garbage collection is enabled.
-- In C, `assembly_ms` covers all three phases below. Each sample includes
+- In C and D, `assembly_ms` covers all three phases below. Each sample includes
   the cost of allocating the face data and any local interaction table.
   The phase timers round to 0.001 ms. The runner checks their sum against
   the combined timer before saving a sample.
@@ -77,16 +78,26 @@ julia --startup-file=no --project=. "$dir/summarize.jl" "$dir/results/$label.md"
   - `precompute_ms` covers the 3×3 blocks for unique face pairs with
     `fufp=true`. With `fufp=false` this phase skips table construction.
   - `global_fill_ms` covers the source-face loop, including any on-demand
-    block calculations, contribution buffering and locked matrix updates.
-- For C, `fillzy_blob` is the output of `git hash-object src/FillZY.jl`.
-  This identifies the exact solver file even when it differs from Git HEAD.
+    block calculations. C buffers contributions and locks matrix updates.
+    D writes directly to disjoint columns within each color and waits for
+    all tasks in that color before starting the next.
+- D constructs the color groups once in `setup_rwg`. Before timing fills,
+  the runner checks face coverage and both support faces of every RWG,
+  including periodic pairs. It independently times the same coloring
+  algorithm five times per configuration. `coloring_us` is in microseconds
+  and excluded from fill time. `color_sizes` lists the group populations
+  in processing order.
+- C and D record the Git blob ID for `src/FillZY.jl`. D also records the
+  ID for `src/RWG.jl`. These identify the files even when they differ from HEAD.
 - The assembly, spatial and spectral columns come from PSSFSS's in-memory
-  log messages, rounded to 0.1 ms. Treat speedups for very short fills
+  log messages, rounded to 0.1 ms except for D's assembly time (0.001 ms).
+  Treat speedups for very short fills
   cautiously. Full fill time is measured independently with `@timed` and
   also includes matrix clearing, modal setup and logging. GC time overlaps
-  the measured work. All timing columns are in milliseconds.
+  the measured work.
 - After each timed fill the entire matrix is compared with that case's warm-up
-  matrix at relative tolerance 1e-12. The summary checks sample counts, case
+  matrix at relative tolerance 1e-12 in A–C and with `isequal` in D.
+  The summary checks sample counts, case
   settings and Frobenius norms across thread counts. The norms are a quick
   consistency check. Comparing implementations will still require comparing
   the actual matrices.
