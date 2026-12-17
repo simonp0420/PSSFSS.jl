@@ -1,6 +1,6 @@
 using LinearAlgebra: norm
 using PSSFSS
-using PSSFSS.FillZY: fillz, filly
+using PSSFSS.FillZY: fillz, filly, use_precomputed_blocks
 using PSSFSS.Elements: s₁s₂2β₁β₂
 using PSSFSS.Sheets: Sheet
 using PSSFSS.RWG: setup_rwg
@@ -14,6 +14,14 @@ testlogger = ConsoleLogger(stderr, Error,
     meta_formatter=default_metafmt, show_limited=true,
     right_justify=0)
 oldlogger = global_logger(testlogger)
+
+@testset "Local interaction block reuse" begin
+    @test !use_precomputed_blocks(true, 100, 26)
+    @test use_precomputed_blocks(true, 100, 25)
+    @test use_precomputed_blocks(true, 100, 24)
+    @test !use_precomputed_blocks(false, 100, 25)
+    @test !use_precomputed_blocks(true, 0, 0)
+end
 
 @testset "Colored fills across periodic boundaries" begin
     for (class, fillfn) in (('J', fillz), ('M', filly)), fufp in (true, false)

@@ -35,6 +35,12 @@ end
 
 const LocalInteraction = SMatrix{3,3,ComplexF64,9}
 
+# The Jerusalem-cross sweep suggests storing a block when it serves at least
+# four face pairs on average. Integral reuse is independent of this choice.
+const MIN_BLOCK_REUSE = 4
+use_precomputed_blocks(fufp, npairs, nufp) =
+    fufp && nufp > 0 && npairs >= MIN_BLOCK_REUSE * nufp
+
 # Local edge i is opposite vertex i. Only the geometry and integrals are
 # shared by translated face pairs. Apply RWG signs and phases at scatter time.
 function local_interaction(sheet, iufp, rs, rm, u, coeffs, Zs, self)
@@ -140,8 +146,11 @@ function assemble!(sheet, rwg, u, units_per_meter, floquet_factor, coeffs, Zs)
     vertices = [vtxcrd(f, sheet) ./ units_per_meter for f in faces]
     edges = [face_edges(sheet, rwg, f, floquet_factor) for f in faces]
     t1 = time_ns()
-    # Experiment E: keep UFP reuse for integrals, but skip the 3×3 block table.
-    interactions = nothing
+    interactions = if use_precomputed_blocks(sheet.fufp, length(rwg.ufpm), rwg.nufp)
+        precompute_interactions(sheet, rwg, vertices, u, coeffs, Zs)
+    else
+        nothing
+    end
     t2 = time_ns()
     matrix = scatter_interactions!(sheet, rwg, vertices, edges, interactions, u, coeffs, Zs)
     t3 = time_ns()

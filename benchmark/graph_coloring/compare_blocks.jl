@@ -1,21 +1,26 @@
-# Paired D/E checks for Jerusalem crosses. Run from the
-# repository root with the on-demand solver checked out and D in Git history.
+# Paired D/E checks for Jerusalem crosses. Run from the repository root
+# with both solver revisions in Git history.
 module CompareBlocks
 
 include("run_benchmarks.jl")
 using .FillBenchmarks: CASES, prepare, milliseconds
 using LinearAlgebra: BLAS
 using Logging: with_logger
-using PSSFSS.FillZY: fillz, filly
 using PSSFSS.Log: FileLevel
 using Test: TestLogger
 
-# Load only D's fill routines. Both methods operate on the very same RWGData,
-# sheet, material stack and cached spatial integrals.
+# Pin both fill routines so the adaptive solver cannot change the comparison.
+# Both methods share RWGData, sheet, material stack and cached spatial integrals.
 module Precomputed
 const revision = "9c662cc872b0ed51ec57b03bbbce38ea8d931421"
 const source = read(`git show $(revision):src/FillZY.jl`, String)
 include_string(@__MODULE__, source, "D/FillZY.jl")
+end
+
+module OnDemand
+const revision = "458720447040a96615315d2eada33d4fdc572684"
+const source = read(`git show $(revision):src/FillZY.jl`, String)
+include_string(@__MODULE__, source, "E/FillZY.jl")
 end
 
 function measure(f, args)
@@ -30,7 +35,8 @@ function measure(f, args)
 end
 
 function compare_case(io, args, ntri, class)
-    d, e = class == 'J' ? (Precomputed.FillZY.fillz, fillz) : (Precomputed.FillZY.filly, filly)
+    d, e = class == 'J' ? (Precomputed.FillZY.fillz, OnDemand.FillZY.fillz) :
+                          (Precomputed.FillZY.filly, OnDemand.FillZY.filly)
     rwg = last(args)
     faces = size(rwg.ufpm, 1)
     rwgs = size(rwg.bff, 2)
