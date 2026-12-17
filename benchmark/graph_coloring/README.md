@@ -1,9 +1,10 @@
 # Matrix assembly benchmarks
 
-The four reports cover [A, the basis-function baseline](results/basis_function.md),
+The five reports cover [A, the basis-function baseline](results/basis_function.md),
 [B, unique face pairs with locking](results/face_locking.md),
-[C, source faces with locking](results/source_face_locking.md), and
-[D, colored source faces](results/colored.md).
+[C, source faces with locking](results/source_face_locking.md),
+[D, colored source faces](results/colored.md), and
+[E, colored source faces with on-demand blocks](results/on_demand.md).
 Use **assembly time** to compare loop
 implementations. Use **full fill time** to see how much the change matters
 when spatial integrals must also be recomputed. Neither includes a solve.
@@ -70,34 +71,79 @@ julia --startup-file=no --project=. "$dir/summarize.jl" "$dir/results/$label.md"
   nonzero Julia compilation time is discarded. Five accepted samples are
   retained. Each computes the spatial and spectral integrals anew, using
   previously allocated integral arrays. Garbage collection is enabled.
-- In C and D, `assembly_ms` covers all three phases below. Each sample includes
+- In C–E, `assembly_ms` covers all three phases below. Each sample includes
   the cost of allocating the face data and any local interaction table.
   The phase timers round to 0.001 ms. The runner checks their sum against
   the combined timer before saving a sample.
   - `face_setup_ms` covers vertices in meters, basis indices, signs and phases.
-  - `precompute_ms` covers the 3×3 blocks for unique face pairs with
-    `fufp=true`. With `fufp=false` this phase skips table construction.
+  - `precompute_ms` covers table construction in C and D when `fufp=true`.
+    E skips it for every mesh. All three retain the same UFP lookup and
+    spatial and spectral integral calculations.
   - `global_fill_ms` covers the source-face loop, including any on-demand
     block calculations. C buffers contributions and locks matrix updates.
-    D writes directly to disjoint columns within each color and waits for
+    D and E write directly to disjoint columns within each color and wait for
     all tasks in that color before starting the next.
-- D constructs the color groups once in `setup_rwg`. Before timing fills,
+- D and E construct the color groups once in `setup_rwg`. Before timing fills,
   the runner checks face coverage and both support faces of every RWG,
   including periodic pairs. It independently times the same coloring
   algorithm five times per configuration. `coloring_us` is in microseconds
   and excluded from fill time. `color_sizes` lists the group populations
   in processing order.
-- C and D record the Git blob ID for `src/FillZY.jl`. D also records the
+- C–E record the Git blob ID for `src/FillZY.jl`. D and E also record the
   ID for `src/RWG.jl`. These identify the files even when they differ from HEAD.
 - The assembly, spatial and spectral columns come from PSSFSS's in-memory
-  log messages, rounded to 0.1 ms except for D's assembly time (0.001 ms).
+  log messages, rounded to 0.1 ms except for assembly in D and E (0.001 ms).
   Treat speedups for very short fills
   cautiously. Full fill time is measured independently with `@timed` and
   also includes matrix clearing, modal setup and logging. GC time overlaps
   the measured work.
 - After each timed fill the entire matrix is compared with that case's warm-up
-  matrix at relative tolerance 1e-12 in A–C and with `isequal` in D.
+  matrix at relative tolerance 1e-12 in A–C and with `isequal` in D and E.
   The summary checks sample counts, case
   settings and Frobenius norms across thread counts. The norms are a quick
   consistency check. Comparing implementations will still require comparing
   the actual matrices.
+
+## Paired Jerusalem-cross check
+
+With E checked out, run this additional experiment from the repository
+root. It loads D's `FillZY.jl` from commit `9c662cc8` into a separate Julia
+module. Both implementations use the same mesh and cached spatial integrals.
+Ten pairs alternate execution order, discarding any pair with compilation.
+Times cover assembly alone. The byte counts measure Julia allocations for
+each entire warmed fill, including spectral integration. Peak resident
+memory may differ because of object lifetimes and garbage collection.
+
+```powershell
+$dir = "benchmark/graph_coloring"
+foreach ($n in 1,8,28) {
+    julia --startup-file=no --project=. --threads="$n,0" "$dir/compare_blocks.jl" "$dir/results/repeat_cross_$n.csv"
+    if ($LASTEXITCODE -ne 0) { throw "Paired check failed at $n threads" }
+}
+```
+
+## Jerusalem-cross mesh sweep
+
+The [J/M comparison](results/jerusalem_sweep.md) repeats the paired check
+with both current classes over nine requested mesh sizes. The default
+`jerusalem_wang_werner()` still uses the original M-type case and `ntri=800`.
+For each mesh the sweep verifies the geometry and reuses its RWG numbering,
+UFP map and coloring between classes. It alternates the first class across
+mesh sizes. J uses `fillz` and M uses `filly`. Each class has its own sheet
+and integral buffers. Every measured matrix must agree with D for that
+class and mesh to a relative Frobenius tolerance of 1e-12.
+
+Run from the root with the same D/E checkout as the paired check. The
+summary command produces the numerical tables for a new run.
+
+```powershell
+$dir = "benchmark/graph_coloring"
+$files = @()
+foreach ($n in 1,8,28) {
+    $file = "$dir/results/repeat_sweep_$n.csv"
+    julia --startup-file=no --project=. --threads="$n,0" "$dir/compare_blocks.jl" --sweep $file
+    if ($LASTEXITCODE -ne 0) { throw "Sweep failed at $n threads" }
+    $files += $file
+}
+julia --startup-file=no --project=. "$dir/summarize_cross.jl" "$dir/results/repeat_sweep.md" @files
+```

@@ -19,10 +19,10 @@ function absorber_disk()
     return (; sheet, layers=[Layer(), slab(), slab(), Layer()], s=2, GHz=5.0, θ=0.0, ϕ=0.0)
 end
 
-function jerusalem_wang_werner()
+function jerusalem_wang_werner(; class='M', ntri=800)
     P = 2.5
-    sheet = jerusalemcross(; class='M', P, w=P/8, L1=3P/4, L2=P/8, A=P/2,
-                           B=P/16, ntri=800, units=cm)
+    sheet = jerusalemcross(; class, P, w=P/8, L1=3P/4, L2=P/8, A=P/2,
+                           B=P/16, ntri, units=cm)
     layers = [Layer(), Layer(ϵᵣ=2.0, tanδ=0.05, width=0.02cm), Layer()]
     return (; sheet, layers, s=1, GHz=5.0, θ=45.0, ϕ=1.0)
 end

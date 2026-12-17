@@ -98,8 +98,8 @@ function face_edges(sheet, rwg, face, floquet_factor)
     return (; bfs, flags)
 end
 
-# Specialize on either a vector of UFP blocks or nothing. In the latter
-# case each block is used once, so avoid storing an O(nface²) table.
+# With no block table, evaluate each physical face pair on demand using
+# its UFP's integrals and the actual faces' vertex coordinates.
 function scatter_interactions!(sheet, rwg, vertices, edges, interactions, u, coeffs, Zs)
     matrix = rwg.zorymat
     # Same-color source faces share no basis functions, so each task owns
@@ -140,7 +140,8 @@ function assemble!(sheet, rwg, u, units_per_meter, floquet_factor, coeffs, Zs)
     vertices = [vtxcrd(f, sheet) ./ units_per_meter for f in faces]
     edges = [face_edges(sheet, rwg, f, floquet_factor) for f in faces]
     t1 = time_ns()
-    interactions = sheet.fufp ? precompute_interactions(sheet, rwg, vertices, u, coeffs, Zs) : nothing
+    # Experiment E: keep UFP reuse for integrals, but skip the 3×3 block table.
+    interactions = nothing
     t2 = time_ns()
     matrix = scatter_interactions!(sheet, rwg, vertices, edges, interactions, u, coeffs, Zs)
     t3 = time_ns()
