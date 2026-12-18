@@ -17,14 +17,15 @@ jobs:
       matrix:
         version: ['1']
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v1
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.version }}
-      - uses: julia-actions/julia-downgrade-compat@v1
-#        if: ${{ matrix.version == '1.6' }}
+      - uses: julia-actions/julia-downgrade-compat@v2
         with:
-          skip: Pkg,TOML
+          projects: ., test
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
-      
+        with:
+          allow_reresolve: false
+          force_latest_compatible_version: false
