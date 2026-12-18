@@ -1,13 +1,16 @@
 """
 # FillZY
-Contains two functions, fillz and filly, used to construct matrices for moment method. See individual doctrings for details.
+Assemble the method-of-moments impedance (`fillz`) and admittance (`filly`)
+matrices. Both use source-face coloring as described in Chapter 7 of the
+theory document. See `benchmark/graph_coloring/DESIGN.md` for the performance
+and memory tradeoffs behind the block storage policy.
 """
 module FillZY
 export fillz, filly
 
 
 using Statistics: mean
-using StaticArrays: SMatrix, MVector, @SVector, SVector
+using StaticArrays: SMatrix, MMatrix, @SVector, SVector
 using OffsetArrays
 using MetalSurfaceImpedance: Zsurface
 using Unitful # for ustrip and u"m"
@@ -20,30 +23,152 @@ using PSSFSS.PGF: c3_calc, d3_calc
 using PSSFSS.Zint: zint, filljk!, vtxcrd
 using PSSFSS.PGF: electric_modal_sum_funcs, magnetic_modal_sum_funcs
 using PSSFSS.Log: @logfile
-using OhMyThreads: @localize, @tasks, @set, DynamicScheduler, StaticScheduler
+using OhMyThreads: @tasks, @set, DynamicScheduler
 
 const next = (2, 3, 1)
 const prev = (3, 1, 2)
 const third = SMatrix{3,3}([0 3 2; 3 0 1; 2 1 0])
-const symbols = (:I1, :I1_ξ, :I1_η, :I2, :J, :J_ξ, :J_η, :K, :K_ξ, :K_η, :rinv, :ρ_r)
 
-"""
-    vertexcoords_opposite_edge(edge::Int, face::Int, apert::RWGData)
+@inline function edge_flag(rwg, face, edge, bf, floquet_factor)
+    phase = floquet_factor[rwg.eci[edge]]
+    face == rwg.bff[1, bf] && return phase
+    face == rwg.bff[2, bf] && return -phase
+    error("Face $face does not support basis function $bf")
+end
 
-    Return the `SV2` vector for the vertex opposite the given edge of the face.
-"""
-function vertexcoords_opposite_edge(edge::Int, face::Int, apert::RWGSheet)
-    edges = @view apert.fe[:, face]
-    ρs = vtxcrd(face, apert)
-    if edge == edges[1]
-        return ρs[1]
-    elseif edge == edges[2]
-        return ρs[2]
-    elseif edge == edges[3]
-        return ρs[3]
-    else
-        error("Bad edge $edge and face $face")
+const LocalInteraction = SMatrix{3,3,ComplexF64,9}
+
+# Empirical cutoff from the Jerusalem-cross sweep. Each stored 3×3 block
+# costs 144 bytes. This ratio is independent of the number of colors and
+# changes neither the unique-pair map nor the reuse of its integrals.
+const MIN_BLOCK_REUSE = 4
+use_precomputed_blocks(fufp, npairs, nufp) =
+    fufp && nufp > 0 && npairs >= MIN_BLOCK_REUSE * nufp
+
+# Local edge i is opposite vertex i. A common translation preserves this
+# block in local vertex order. RWG signs and periodic boundary phases can
+# differ between copies, so apply them only when updating the global matrix.
+function local_interaction(sheet, iufp, rs, rm, u, coeffs, Zs, self)
+    rmc = mean(rm)
+    ρc2 = @SVector [0.5 * (rmc - rm[i]) for i in 1:3]
+    I1, I1_ξ, I1_η = sheet.I1[iufp], sheet.I1_ξ[iufp], sheet.I1_η[iufp]
+    J, J_ξ, J_η = sheet.J[iufp], sheet.J_ξ[iufp], sheet.J_η[iufp]
+    K, K_ξ, K_η = sheet.K[iufp], sheet.K_ξ[iufp], sheet.K_η[iufp]
+    I2, rinv, ρ_r = sheet.I2[iufp], sheet.rinv[iufp], sheet.ρ_r[iufp]
+
+    # Eqs. (7-21), (7-26), (7-31) for Z and (7-57), (7-60) for Y.
+    I1_moment = rs[1] * I1_ξ + rs[2] * I1_η + rs[3] * (I1 - I1_ξ - I1_η)
+    J_moment = rs[1] * J_ξ + rs[2] * J_η + rs[3] * (J - J_ξ - J_η)
+    K_moment = rs[1] * K_ξ + rs[2] * K_η + rs[3] * (K - K_ξ - K_η)
+    scalar = coeffs.scalar * (coeffs.I2 * I2 + u * (rinv + J) + coeffs.KP * K)
+
+    block = MMatrix{3,3,ComplexF64,9}(undef)
+    for j in 1:3
+        singular = ρ_r + u * rinv * (rmc - rs[j])
+        vector = coeffs.vector * (coeffs.I1 * (I1_moment - rs[j] * I1) + singular +
+                                  u * (J_moment - rs[j] * J) + coeffs.K * (K_moment - rs[j] * K))
+        for i in 1:3
+            block[i, j] = coeffs.jω * (ρc2[i] ⋅ vector) - scalar
+        end
     end
+
+    if self && !iszero(Zs)
+        rs32, rs12 = rs[3] - rs[2], rs[1] - rs[2]
+        area = 0.5 * (rs32[1] * rs12[2] - rs32[2] * rs12[1])
+        load_factor = Zs / (48 * abs(area))
+        ls = (norm(rs32), norm(rs[1] - rs[3]), norm(rs12))
+        for j in 1:3, i in 1:3
+            if i == j  # Eq. (7-34). The two phase factors cancel on the diagonal.
+                block[i, j] += load_factor * (3 * (ls[next[j]]^2 + ls[prev[j]]^2) - ls[j]^2)
+            else  # Eq. (7-35)
+                block[i, j] += load_factor * (ls[j]^2 + ls[i]^2 - 3 * ls[third[j, i]]^2)
+            end
+        end
+    end
+    return LocalInteraction(block)
+end
+
+function precompute_interactions(sheet, rwg, vertices, u, coeffs, Zs)
+    facepairs = CartesianIndices(rwg.ufpm)
+    interactions = Vector{LocalInteraction}(undef, rwg.nufp)
+    nchunks = 2 * Threads.nthreads()
+    @tasks for iufp in 1:rwg.nufp
+        @set scheduler = DynamicScheduler(; nchunks)
+        mf, sf = Tuple(facepairs[first(rwg.ufp2fp[iufp])])
+        interactions[iufp] = local_interaction(sheet, iufp, vertices[sf], vertices[mf],
+                                                u, coeffs, Zs, mf == sf)
+    end
+    return interactions
+end
+
+function face_edges(sheet, rwg, face, floquet_factor)
+    edges = @SVector [sheet.fe[i, face] for i in 1:3]
+    bfs = @SVector [rwg.ebf[edges[i]] for i in 1:3]
+    flags = @SVector [iszero(bfs[i]) ? 0.0im : edge_flag(rwg, face, edges[i], bfs[i], floquet_factor)
+                      for i in 1:3]
+    return (; bfs, flags)
+end
+
+# With no block table, evaluate each physical face pair on demand using
+# its UFP's integrals and the actual faces' vertex coordinates.
+function scatter_interactions!(sheet, rwg, vertices, edges, interactions, u, coeffs, Zs)
+    matrix = rwg.zorymat
+    # A source writes only columns for its own RWGs. Keep all testing faces
+    # for that source in one task. The two supports of any RWG have different
+    # colors, so the @tasks join before advancing to the next group is essential.
+    for group in rwg.face_colors
+        nchunks = min(length(group), 2 * Threads.nthreads())
+        @tasks for sf in group
+            @set scheduler = DynamicScheduler(; nchunks)
+            source = edges[sf]
+            for mf in eachindex(vertices)
+                match = edges[mf]
+                iufp = rwg.ufpm[mf, sf]
+                if isnothing(interactions)
+                    block = local_interaction(sheet, iufp, vertices[sf], vertices[mf],
+                                              u, coeffs, Zs, mf == sf)
+                else
+                    block = interactions[iufp]
+                end
+
+                for j in 1:3
+                    sbf = source.bfs[j]
+                    iszero(sbf) && continue
+                    for i in 1:3
+                        mbf = match.bfs[i]
+                        iszero(mbf) && continue
+                        # The testing function is conjugated in the inner product.
+                        matrix[mbf, sbf] += conj(match.flags[i]) * source.flags[j] * block[i, j]
+                    end
+                end
+            end
+        end
+    end
+    return matrix
+end
+
+function assemble!(sheet, rwg, u, units_per_meter, floquet_factor, coeffs, Zs)
+    t0 = time_ns()
+    faces = 1:facecount(sheet)
+    vertices = [vtxcrd(f, sheet) ./ units_per_meter for f in faces]
+    edges = [face_edges(sheet, rwg, f, floquet_factor) for f in faces]
+    t1 = time_ns()
+    interactions = if use_precomputed_blocks(sheet.fufp, length(rwg.ufpm), rwg.nufp)
+        precompute_interactions(sheet, rwg, vertices, u, coeffs, Zs)
+    else
+        nothing
+    end
+    t2 = time_ns()
+    matrix = scatter_interactions!(sheet, rwg, vertices, edges, interactions, u, coeffs, Zs)
+    t3 = time_ns()
+
+    # Preserve the combined timer for comparisons with earlier implementations.
+    @logfile "      $(round((t1 - t0) / 1e9; digits=6)) seconds for face setup"
+    @logfile "      $(round((t2 - t1) / 1e9; digits=6)) seconds for local interaction precomputation"
+    @logfile "      $(round((t3 - t2) / 1e9; digits=6)) seconds for global matrix assembly"
+    tsec = round((t3 - t0) / 1e9; digits=6)
+    @logfile "      $tsec seconds to fill $(size(matrix,1)) × $(size(matrix,2)) matrix entries"
+    return matrix
 end
 
 """
@@ -75,7 +200,6 @@ function fillz(k0, u, layers::AbstractVector{Layer}, s, ψ₁, ψ₂, metal::RWG
 
 
     closed = true              # Always use singularity extraction.
-    nbf = size(rwgdat.bfe, 2)
     zmat = rwgdat.zorymat
     zmat .= zero(eltype(zmat))
 
@@ -94,14 +218,8 @@ function fillz(k0, u, layers::AbstractVector{Layer}, s, ψ₁, ψ₂, metal::RWG
     # floquet_factor is indexed into using values in rwgdat.eci:
     floquet_factor = OffsetArray(SVector(1.0, 1.0, cis(-ψ₁), 1.0, cis(-ψ₂)), 0:4)
 
-    # Set up aliases into data structures for more convenient reference:
-    bff = rwgdat.bff
-    bfe = rwgdat.bfe
-    eci = rwgdat.eci
-
     nface = facecount(metal)
     i2s = CartesianIndices((nface, nface))
-    nbf = size(rwgdat.bfe, 2)
     ϵᵣ₁ = layers[s].ϵᵣ
     μᵣ₁ = layers[s].μᵣ
     ϵᵣ₂ = layers[s+1].ϵᵣ
@@ -160,107 +278,10 @@ function fillz(k0, u, layers::AbstractVector{Layer}, s, ψ₁, ψ₂, metal::RWG
     t_spectral = t2 - t1
     @logfile "      $(round(t_spectral/1e9,digits=tdigits)) seconds for spectral face integrals"
 
-
-    # Fill the interaction matrix
-    pm = (1, -1)
-    nthr = Threads.nthreads()
-    nchunks = 2 * nthr
-    t1 = time_ns()
-    @localize Zs @tasks for bfci in CartesianIndices((nbf,nbf))   # Loop over basis function pairs
-        @set scheduler = DynamicScheduler(; nchunks)
-
-        mbf, sbf = Tuple(bfci) # match and source basis function indices
-
-        sfp, sfm = @view bff[:, sbf] # plus and minus faces of source basis function
-        sep, sem = @view bfe[:, sbf] # plus and minus edges of source basis function
-        mfp, mfm = @view bff[:, mbf] # plus and minus faces of match basis function
-        mep, mem = @view bfe[:, mbf] # plus and minus edges of match basis function
-        for (ss, sf, se) in zip(pm, (sfp, sfm), (sep, sem)) # source sign, source face, source edge
-
-            # Obtain the coordinates (in meters) of the source triangle's vertices:
-            rs = vtxcrd(sf, metal) ./ units_per_meter
-            rs_opp = vertexcoords_opposite_edge(se, sf, metal) ./ units_per_meter
-
-            rs32 = rs[3] - rs[2]; rs12 = rs[1] - rs[2]
-            area = 0.5 * (rs32[1] * rs12[2] - rs32[2] * rs12[1]) # source triangle signed area
-            area48 = 48 * abs(area)  # Needed for surface loading
-
-            source_flag = ss * floquet_factor[eci[se]]
-            A_source_flag = A_factor * source_flag
-            Φ_source_flag = Φ_factor * source_flag
-
-            for (ms, mf, me) in zip(pm, (mfp,mfm), (mep,mem)) # match sign, match face, match edge
-                match_flag = ms * conj(floquet_factor[eci[me]])
-                rm = vtxcrd(mf, metal) ./ units_per_meter  # Coords (m) of the match tri. vertices.
-                rmc = mean(rm)        # Match face centroid (meters).
-
-                # Compute vector from active vertex to centroid of match triangle
-                # (divided by 2) as in Eq. (7-15):
-                rm_opp = vertexcoords_opposite_edge(me, mf, metal) ./ units_per_meter
-                ρc2 = 0.5 * (rmc - rm_opp)
-
-                iufp = rwgdat.ufpm[mf, sf] # Obtain unique face pair index
-
-                # Recall the spatial face integrals:
-                I1 = metal.I1[iufp]; I1_ξ = metal.I1_ξ[iufp]; I1_η = metal.I1_η[iufp]
-                I2 = metal.I2[iufp]
-                J = metal.J[iufp]; J_ξ = metal.J_ξ[iufp]; J_η = metal.J_η[iufp]
-                K = metal.K[iufp]; K_ξ = metal.K_ξ[iufp]; K_η = metal.K_η[iufp]
-                rinv = metal.rinv[iufp]; ρ_r = metal.ρ_r[iufp]
-                I1_ζ = I1 - I1_ξ - I1_η
-                J_ζ = J - J_ξ - J_η
-                K_ζ = K - K_ξ - K_η
-
-                # Compute singular contribution for this edge (the middle term in
-                # square brackets in Equation (7-21) using (B.2):
-                Asing = ρ_r + u * rinv * (rmc - rs_opp)
-
-                # Compute Eq. (7-26) (but correct sign is carried in source flags):
-                I1_i = rs[1] * I1_ξ + rs[2] * I1_η + rs[3] * I1_ζ - rs_opp * I1
-                J_i = rs[1] * J_ξ + rs[2] * J_η + rs[3] * J_ζ - rs_opp * J
-                K_i = rs[1] * K_ξ + rs[2] * K_η + rs[3] * K_ζ - rs_opp * K
-
-                # Compute Equation (7-21):
-                A_i = A_source_flag * (fourpi * I1_i + Asing + u * J_i + c3 / u * K_i)
-
-                # Compute Equation (7-31):
-                Φ_i = Φ_source_flag * (fourpi * I2 + u * (rinv + J) + d3 / u * K)
-
-                # Compute the dot product in Eq (7-15) apart from sign:
-                dotprod = ρc2 ⋅ A_i
-
-                # Add contribution to the impedance matrix
-                zmat[mbf, sbf] += match_flag * (jω * dotprod - Φ_i)
-
-                # Add surface loading, if applicable:
-                if sf == mf && !iszero(Zs)
-                    ρ2s = metal.ρ[metal.e2[se]] / units_per_meter
-                    ρ1s = metal.ρ[metal.e1[se]] / units_per_meter
-                    ls = norm(ρ2s - ρ1s)
-                    if me == se # Self edge
-                        lother1 = norm(rs_opp - ρ1s)
-                        lother2 = norm(rs_opp - ρ2s)
-                        Zload = Zs / area48 *
-                                (3 * (lother1^2 + lother2^2) - ls^2)   # Eq. (7-34)
-                    else
-                        ρ2m = metal.ρ[metal.e2[me]] / units_per_meter
-                        ρ1m = metal.ρ[metal.e1[me]] / units_per_meter
-                        lm = norm(ρ2m - ρ1m)
-                        ρ1other = vertexcoords_opposite_edge(se,sf,metal) / units_per_meter
-                        ρ2other = vertexcoords_opposite_edge(me,mf,metal) / units_per_meter
-                        lother = norm(ρ2other - ρ1other)
-                        Zload = Zs / area48 * source_flag * match_flag *
-                                (ls^2 + lm^2 - 3 * lother^2) # Eq. (7-35)
-                    end
-                    zmat[mbf,sbf] += Zload
-                end # test for surface loading
-            end # match sign, match face, match edge
-        end # source sign, source face, source edge
-    end # # Loop over each unique basis function pairs
-    t2 = time_ns()
-    tsec = round((t2 - t1) / 1e9; digits=tdigits)
-    @logfile "      $tsec seconds to fill $(size(zmat,1)) × $(size(zmat,2)) matrix entries"
-    return zmat
+    # Electric current: match_flag * (jω * dotprod - Φ_i).
+    coeffs = (vector=A_factor, scalar=Φ_factor, I1=fourpi, I2=fourpi,
+              K=c3 / u, KP=d3 / u, jω=jω)
+    return assemble!(metal, rwgdat, u, units_per_meter, floquet_factor, coeffs, Zs)
 end
 
 
@@ -292,7 +313,6 @@ Fill the generalized admittance matrix for an FSS of magnetic current type.
 function filly(k0, u, layers::AbstractVector{Layer}, s, ψ₁, ψ₂, apert, rwgdat)
 
     closed = true              # Always use singularity extraction.
-    nbf = size(rwgdat.bfe, 2)
     ymat = rwgdat.zorymat
     ymat .= zero(eltype(ymat))
 
@@ -313,14 +333,8 @@ function filly(k0, u, layers::AbstractVector{Layer}, s, ψ₁, ψ₂, apert, rwg
     # floquet_factor is indexed into using values in rwgdat.eci:
     floquet_factor = OffsetArray(SVector(1.0, 1.0, cis(-ψ₁), 1.0, cis(-ψ₂)), 0:4)
 
-    # Set up aliases into data structures for more convenient reference:
-    bfe = rwgdat.bfe
-    bff = rwgdat.bff
-    eci = rwgdat.eci
-
     nface = facecount(apert)
     i2s = CartesianIndices((nface, nface))
-    nbf = size(bfe, 2)
     ϵᵣ₁ = layers[s].ϵᵣ
     μᵣ₁ = layers[s].μᵣ
     ϵᵣ₂ = layers[s+1].ϵᵣ
@@ -375,80 +389,10 @@ function filly(k0, u, layers::AbstractVector{Layer}, s, ψ₁, ψ₂, apert, rwg
     t_spectral = t2 - t1
     @logfile "      $(round(t_spectral/1e9,digits=tdigits)) seconds for spectral face integrals"
 
-    # Fill the interaction matrix
-    pm = (1, -1)
-    nthr = Threads.nthreads()
-    nchunks = 2 * nthr
-    t1 = time_ns()
-
-    @tasks for bfci in CartesianIndices((nbf,nbf))
-        @set scheduler = DynamicScheduler(; nchunks)
-
-        mbf, sbf = Tuple(bfci) # match and source basis function indices
-
-        sfp, sfm = @view bff[:, sbf] # plus and minus faces of source basis function
-        sep, sem = @view bfe[:, sbf] # plus and minus edges of source basis function
-        mfp, mfm = @view bff[:, mbf] # plus and minus faces of match basis function
-        mep, mem = @view bfe[:, mbf] # plus and minus edges of match basis function
-        for (ss, sf, se) in zip(pm, (sfp, sfm), (sep, sem)) # source sign, source face, source edge
-            # Obtain the coordinates (in meters) of the source triangle's vertices:
-            rs = vtxcrd(sf, apert) ./ units_per_meter
-            rs_opp = vertexcoords_opposite_edge(se, sf, apert) ./ units_per_meter
-            source_flag = ss * floquet_factor[eci[se]]
-            F_source_flag = F_factor * source_flag
-            Ψ_source_flag = Ψ_factor * source_flag
-
-            for (ms, mf, me) in zip(pm, (mfp,mfm), (mep,mem)) # match sign, match face, match edge
-                match_flag = ms * conj(floquet_factor[eci[me]])
-                rm = vtxcrd(mf, apert) ./ units_per_meter  # Coords (m) of the match tri. vertices.
-                rmc = mean(rm)        # Match face centroid (meters).
-                iufp = rwgdat.ufpm[mf, sf] # Obtain unique face pair index
-
-                # Recall the spatial face integrals:
-                I1 = apert.I1[iufp]; I1_ξ = apert.I1_ξ[iufp]; I1_η = apert.I1_η[iufp]
-                I2 = apert.I2[iufp]
-                J = apert.J[iufp]; J_ξ = apert.J_ξ[iufp]; J_η = apert.J_η[iufp]
-                K = apert.K[iufp]; K_ξ = apert.K_ξ[iufp]; K_η = apert.K_η[iufp]
-                rinv = apert.rinv[iufp]; ρ_r = apert.ρ_r[iufp]
-                I1_ζ = I1 - I1_ξ - I1_η
-                J_ζ = J - J_ξ - J_η
-                K_ζ = K - K_ξ - K_η
-
-                # Compute vector from active vertex to centroid of match triangle
-                # (divided by 2) as in Eq. (7-53):
-                rm_opp = vertexcoords_opposite_edge(me, mf, apert) ./ units_per_meter
-                ρc2 = 0.5 * (rmc - rm_opp)
-
-                # Compute singular contribution for this edge (the middle term in
-                # square brackets in Equation (7-57)) using (B-2):
-                Fsing = ρ_r + u * rinv * (rmc - rs_opp)
-
-                # Compute Eq. (7-26) (but correct sign is carried in source flags):
-                I1_i = rs[1] * I1_ξ + rs[2] * I1_η + rs[3] * I1_ζ - rs_opp * I1
-                J_i = rs[1] * J_ξ + rs[2] * J_η + rs[3] * J_ζ - rs_opp * J
-                K_i = rs[1] * K_ξ + rs[2] * K_η + rs[3] * K_ζ - rs_opp * K
-
-                # Compute Equation (7-57):
-                F_i = F_source_flag * (I1fact * I1_i + Fsing + u * J_i + KFfact * K_i)
-
-                # Compute Equation (7-60):
-                Ψ_i = Ψ_source_flag * (I2fact * I2 + u * (rinv + J) + KPfact * K)
-
-                # Compute one of the dot products in Eq (7-53) apart from sign:
-                dotprod = ρc2 ⋅ F_i
-
-                # Add contribution to the admittance matrix
-                ymat[mbf,sbf] += match_flag * (-im*ω*dotprod - Ψ_i)
-
-            end  # match sign, match face, match edge
-        end  # source sign, source face, source edge
-    end  # threaded loop over basis function match/source pairs
-
-    t2 = time_ns()
-    tsec = round((t2 - t1) / 1e9; digits=tdigits)
-    @logfile "      $tsec seconds to fill $(size(ymat,1)) × $(size(ymat,2)) matrix entries"
-
-    return ymat
+    # Magnetic current: match_flag * (-jω * dotprod - Ψ_i).
+    coeffs = (vector=F_factor, scalar=Ψ_factor, I1=I1fact, I2=I2fact,
+              K=KFfact, KP=KPfact, jω=-jω)
+    return assemble!(apert, rwgdat, u, units_per_meter, floquet_factor, coeffs, 0.0)
 end # function
 
 

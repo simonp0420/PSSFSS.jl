@@ -1,6 +1,11 @@
 %%%%%%%%%%%%%%%%%%%%%% Begin macro definitions  %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %\usepackage{bm} % Correct bold math
 \newcommand{\pssfss}{PSSFSS}
+\newcommand{\codevar}[1]{\texttt{#1}}
+\newcommand{\intprint}[1]{\num[group-separator = {,}]{#1}}
+\newcommand{\Nf}{N_\text{f}}
+\newcommand{\Nu}{N_\text{u}}
+\newcommand{\Ru}{R_\text{u}}
 \renewcommand{\d}{\text{d}}  % for use in integrals
 \newcommand{\Realnum}{\mathbb{R}}
 \newcommand{\Complexnum}{\mathbb{C}}
@@ -50,7 +55,9 @@
 \newcommand{\bdot}{\boldsymbol{\cdot}}
 \newcommand{\curl}{\boldsymbol{\nabla} \cross}
 \newcommand{\divergence}{\boldsymbol{\nabla} \bdot}
-\newcommand{\laplace}{\nabla^2}  % Scalar Laplacian Operator
+% Some math fonts already define \laplace. Keep the scalar operator used here.
+\providecommand{\laplace}{}
+\renewcommand{\laplace}{\nabla^2}
 \newcommand{\vlaplace}{\gradient^2}  % Vector Laplacian Operator
 \newcommand{\qe}{q_{\text{e}}}  % Electric charge density
 \newcommand{\qm}{q_{\text{m}}}  % Magnetic charge density

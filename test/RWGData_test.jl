@@ -3,6 +3,31 @@ using PSSFSS.RWG
 using StaticArrays: SArray
 using Test
 
+@testset "Source face coloring" begin
+    # The first and fifth faces would receive the same color without this RWG.
+    @test PSSFSS.RWG.color_faces(reshape([1, 5], 2, 1), 5) == [[1], [2, 5], [3], [4]]
+    # Face 5 fills all three slots. The last neighbor excludes color 1.
+    @test PSSFSS.RWG.color_faces([2 5 1; 5 3 5], 5) == [[1], [2], [3], [4, 5]]
+    @test PSSFSS.RWG.color_faces(zeros(Int, 2, 0), 2) == [[1], [2]]
+    @test isempty(PSSFSS.RWG.color_faces(zeros(Int, 2, 0), 0))
+
+    for fufp in (true, false)
+        sheet = rectstrip(Lx=1, Ly=1, Px=1, Py=1, Nx=4, Ny=5, units=mm, fufp=fufp)
+        rwg = setup_rwg(sheet)
+        groups = rwg.face_colors
+        @test length(groups) <= 4
+        @test sort(reduce(vcat, groups)) == 1:facecount(sheet)
+        @test groups == PSSFSS.RWG.color_faces(rwg.bff, facecount(sheet))
+        colors = zeros(Int, facecount(sheet))
+        for (c, group) in enumerate(groups)
+            colors[group] .= c
+        end
+        # This mesh has wrapped RWGs whose two edges have distinct global indices.
+        @test any(rwg.bfe[1, :] .!= rwg.bfe[2, :])
+        @test all(colors[rwg.bff[1, :]] .!= colors[rwg.bff[2, :]])
+    end
+end
+
 
 @testset "fufptrue" begin
     sheet = rectstrip(Lx=1, Ly=1, Px=1, Py=1, Nx=2, Ny=1, units=mm, fufp=true)

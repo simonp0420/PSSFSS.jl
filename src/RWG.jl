@@ -74,19 +74,73 @@ mutable struct RWGData
     bfftstore::Array{SArray{Tuple{2},ComplexF64,1,2},3} # Basis function Fourier Transforms
 
     nufp::Int  # Number of unique face pairs.
+    face_colors::Vector{Vector{Int}}  # Source faces with disjoint RWG supports, grouped by color.
 end # mutable struct
+
+"""
+    color_faces(bff, nface)
+
+Return groups of source faces that can update the matrix concurrently.
+Each column of `bff` joins the two faces supporting one RWG, including
+periodic partners that have different mesh edge indices. Using the RWG
+indices catches conflicts across the unit cell boundary.
+
+Visit faces in mesh order and choose the least populated permissible
+group, breaking ties by color index. At most three RWGs can constrain
+a triangle, so one of four colors is always available. Every face occurs
+once and the two faces of each RWG must belong to different groups.
+Consequently no two sources in a group update the same matrix column.
+See Chapter 7 of the theory document and `benchmark/graph_coloring/DESIGN.md`.
+"""
+function color_faces(bff, nface)
+    # Only earlier neighbors can constrain a face when it is visited.
+    # Pack each column from the top, with zero marking unused slots.
+    earlier = zeros(Int, 3, nface)
+    for bf in axes(bff, 2)
+        lo, hi = minmax(bff[1, bf], bff[2, bf])
+        lo == hi && error("RWG $bf has identical support faces")
+        k = findfirst(iszero, @view earlier[:, hi])
+        isnothing(k) && error("Face $hi has more than three earlier RWG neighbors")
+        earlier[k, hi] = lo
+    end
+
+    groups = [Int[] for _ in 1:4]
+    colors = Vector{Int}(undef, nface)
+    blocked = zeros(Int, 4)  # Last face for which this color was unavailable.
+    for face in 1:nface
+        for neighbor in @view earlier[:, face]
+            iszero(neighbor) && break
+            blocked[colors[neighbor]] = face
+        end
+        best = 0
+        for c in 1:4
+            blocked[c] == face && continue
+            if best == 0 || length(groups[c]) < length(groups[best])
+                best = c
+            end
+        end
+        colors[face] = best
+        push!(groups[best], face)
+    end
+    return filter!(!isempty, groups)
+end
+
+# Both setup_rwg paths use this constructor. Colors depend only on the mesh
+# and are reused across frequencies and scan angles.
+function RWGData(bfe, bff, ebf, eci, ufpm, ufp2fp, zorymat, rhs, bfftstore, nufp)
+    groups = color_faces(bff, size(ufpm, 1))
+    return RWGData(bfe, bff, ebf, eci, ufpm, ufp2fp, zorymat, rhs, bfftstore, nufp, groups)
+end
 
 
 """
-    setup_rwg(sheet::RWGSheet)::RWGdata
+    setup_rwg(sheet::RWGSheet, leafsize::Int=9)::RWGData
 
-This function accepts the sheet geometry data structure as created
-by the function `get_sheet_data` and creates a instance of `RWGdata` as the
-function return value.  When `sheet.fufp` is `true`, it directs this
-function to search for unique face pairs.  This search can be time consuming
-and thus the default action, when `sheet.fufp` is .false.,
-is to skip the search.  The tradeoff is the greater time needed to fill the
-interaction matrix when all face pairs are considered unique.
+Build the RWG connectivity, source-face coloring and ordered face-pair map.
+When `sheet.fufp` is true, search for equivalent face pairs to share their
+integrals. Otherwise assign a separate index to every ordered pair.
+Both paths use the same coloring. The fill routines decide separately
+whether to store local interaction blocks.
 """
 function setup_rwg(sheet::RWGSheet, leafsize::Int=9)::RWGData
     tol = 1.e-5 # Comparison tolerance
