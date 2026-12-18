@@ -1,5 +1,9 @@
 # Matrix assembly benchmarks
 
+The [design history](DESIGN.md) explains why the solver colors source
+faces, how it handles periodic RWGs and when it stores interaction blocks.
+For the direct comparison of A and F, see the [large-mesh results](results/large_28.md).
+
 The five reports cover [A, the basis-function baseline](results/basis_function.md),
 [B, unique face pairs with locking](results/face_locking.md),
 [C, source faces with locking](results/source_face_locking.md),
@@ -43,6 +47,45 @@ baseline meshes. Angles are in degrees.
 The disk keeps the adjacent 4 mm dielectric slabs with air outside them.
 The other array and the ground plane are omitted. The disk and split rings
 evaluate all face pairs. The other cases use PSSFSS's unique-face-pair search.
+
+## Large-mesh comparison
+
+The [large-mesh results](results/large_28.md) compare the basis-function
+fill (A) with the adaptive colored fill (F) at 28 threads on the same machine
+as the baseline. The structured strip uses 12 × 125 rectangles (3,000 faces).
+The unstructured 40-sided disk uses `ntri=3000` (3,215 faces). Both use the
+frequencies, dielectric stacks and normal incidence of the original cases.
+The J disk has a 400 Ω/square load. The M disk is an aperture with the same
+mesh. Both geometries run with `fufp=true` and `fufp=false`.
+
+F assembled the matrix faster in all 96 pairs. It completed the full fill
+faster in 47 of 48 pairs with spatial integrals recomputed and all 48 with
+them reused. The strip with `fufp=true` needed only 22,908 unique pairs
+out of 9 million. All 10,336,225 disk pairs were unique with either setting.
+Where every pair was unique, spatial integration took 95–97% of F's full
+fill time when recomputed. This explains why a fivefold or larger assembly
+speedup yielded only a 1–5% reduction in full fill time in those cases.
+
+The driver loads A's `FillZY.jl` from Git and uses the checked-out solver
+for the second fill. Each pair shares its mesh, RWG data, integral buffers
+and matrix storage. Both fills warm up before timing. Six pairs alternate
+which fill runs first, discarding any pair with compilation. Each result
+is checked against A's warm-up matrix outside the timer at a relative
+Frobenius tolerance of 1e-12. The first six pairs recompute spatial integrals
+on each call. A second six reuse them, as in a frequency sweep at fixed
+phase and smoothing parameter. Both modes recompute spectral integrals.
+The timings exclude meshing, RWG setup, unique-pair search and the solve.
+
+Run from the project root with the benchmark scripts and a clean `src`
+directory. The saved run used F from commit `01a755a3`. Choose fresh output names.
+
+```powershell
+$dir = "benchmark/graph_coloring"
+$out = "$dir/results/large_repeat_28"
+julia --startup-file=no --project=. --threads=28,0 "$dir/compare_large.jl" "$out.csv"
+if ($LASTEXITCODE -ne 0) { throw "Large-mesh comparison failed" }
+julia --startup-file=no --project=. "$dir/summarize_large.jl" "$out.md" "$out.csv"
+```
 
 ## Reproduce the experiment
 

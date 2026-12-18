@@ -123,6 +123,30 @@ It is essential that PSSFSS users also install the [Plots](https://github.com/Ju
 package.  This will allow easy visualization of the FSS/PSS element triangulations produced by PSSFSS, in
 addition to providing a convenient means to plot analysis results.
 
+### Matrix fill performance
+
+(Note: This is an advanced topic that can be skipped upon first reading)
+PSSFSS automatically groups source triangles so that threads working on
+the same group write to different matrix columns. This applies to both
+electric and magnetic currents. Existing input files need no changes.
+Start Julia with multiple threads (highly recommended) (for example,
+`julia -t auto,auto`) to use parallel assembly.
+
+On a regular mesh, many pairs of triangles can be translations of one
+another. The sheet option `fufp=true` asks PSSFSS to find these pairs
+and reuse their integrals. The search takes time during setup and may
+find few matches on an irregular mesh. With `fufp=false`, PSSFSS skips
+the search and still assembles the matrix in parallel. The defaults
+depend on the element. PSSFSS also decides automatically whether enough
+pairs share a local interaction matrix to justify storing it.
+
+The analysis log separates spatial integration, spectral integration
+and matrix assembly. If spatial integration takes most of the time,
+faster assembly may have little effect on the first fill. Later fills in
+a frequency sweep can benefit more when the unit cell phases and stay
+fixed and PSSFSS can reuse the spatial integrals.
+See Chapter 7 of the theory document for the assembly algorithm.
+
 ### The PSSFSS Analysis Process
 Here are the steps in the analysis process.
 
@@ -571,4 +595,3 @@ retained in such a table.  These limitations impose restrictions on the type of 
 can be analyzed for use in generating a valid Fresnel table. For details, see the documentation
 of [`res2fresnel`](@ref). Sample code for creating a Fresnel table is shown in
 [this example](@ref "Fresnel Table Creation").
-

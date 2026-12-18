@@ -1,6 +1,9 @@
 """
 # FillZY
-Contains two functions, fillz and filly, used to construct matrices for moment method. See individual doctrings for details.
+Assemble the method-of-moments impedance (`fillz`) and admittance (`filly`)
+matrices. Both use source-face coloring as described in Chapter 7 of the
+theory document. See `benchmark/graph_coloring/DESIGN.md` for the performance
+and memory tradeoffs behind the block storage policy.
 """
 module FillZY
 export fillz, filly
@@ -35,14 +38,16 @@ end
 
 const LocalInteraction = SMatrix{3,3,ComplexF64,9}
 
-# The Jerusalem-cross sweep suggests storing a block when it serves at least
-# four face pairs on average. Integral reuse is independent of this choice.
+# Empirical cutoff from the Jerusalem-cross sweep. Each stored 3×3 block
+# costs 144 bytes. This ratio is independent of the number of colors and
+# changes neither the unique-pair map nor the reuse of its integrals.
 const MIN_BLOCK_REUSE = 4
 use_precomputed_blocks(fufp, npairs, nufp) =
     fufp && nufp > 0 && npairs >= MIN_BLOCK_REUSE * nufp
 
-# Local edge i is opposite vertex i. Only the geometry and integrals are
-# shared by translated face pairs. Apply RWG signs and phases at scatter time.
+# Local edge i is opposite vertex i. A common translation preserves this
+# block in local vertex order. RWG signs and periodic boundary phases can
+# differ between copies, so apply them only when updating the global matrix.
 function local_interaction(sheet, iufp, rs, rm, u, coeffs, Zs, self)
     rmc = mean(rm)
     ρc2 = @SVector [0.5 * (rmc - rm[i]) for i in 1:3]
@@ -108,8 +113,9 @@ end
 # its UFP's integrals and the actual faces' vertex coordinates.
 function scatter_interactions!(sheet, rwg, vertices, edges, interactions, u, coeffs, Zs)
     matrix = rwg.zorymat
-    # Same-color source faces share no basis functions, so each task owns
-    # distinct matrix columns. Finish the whole group before the next color.
+    # A source writes only columns for its own RWGs. Keep all testing faces
+    # for that source in one task. The two supports of any RWG have different
+    # colors, so the @tasks join before advancing to the next group is essential.
     for group in rwg.face_colors
         nchunks = min(length(group), 2 * Threads.nthreads())
         @tasks for sf in group
@@ -131,6 +137,7 @@ function scatter_interactions!(sheet, rwg, vertices, edges, interactions, u, coe
                     for i in 1:3
                         mbf = match.bfs[i]
                         iszero(mbf) && continue
+                        # The testing function is conjugated in the inner product.
                         matrix[mbf, sbf] += conj(match.flags[i]) * source.flags[j] * block[i, j]
                     end
                 end

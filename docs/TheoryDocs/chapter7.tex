@@ -1192,3 +1192,140 @@ where
 is the Fourier transform of the $m$th basis function evaluated at $\k
 = \x k_x + \y k_y.$  The Fourier transform is numerically
 evaluated using the formulas of \cite{mcsi:91}.
+
+\section[Race-Free Parallel Matrix Assembly]{Race-Free Parallel Assembly of
+the Impedance and Admittance Matrices}
+\label{sec:coloredassembly}
+
+Consider a single matrix element in column $n$ of either $\mat{Z}$ or $\mat{Y}$.
+The source basis function has support on two triangles, $T_n^+$ and
+$T_n^-$. Both triangles contribute to that column. If two threads read
+the same entry, add their respective contributions and then write the
+results, one contribution can be lost. Assigning each entry to one
+thread avoids this race but can repeat the same face-pair calculation
+for several entries. We can retain the face-pair formulation by scheduling
+the source triangles using the conflict graph of Juki\'c, Hofmann and
+Adrian~\cite{juha:26}.
+
+\subsection{Which triangles can be processed together?}
+
+A conflict graph is constructed such that its vertices correspond to triangle faces.
+Two vertices of the conflict graph are connected by an edge if an RWG basis function's
+support consists of these two triangle faces.
+In a periodic array this includes triangles on opposite boundaries of
+the unit cell (Figure~\ref{fig:basis2}). A search for common edges using
+only the vertex coordinates within the cell would miss these connections.
+PSSFSS constructs the graph from the support indices of the basis functions.
+
+\begin{figure}[htbp]
+  \centering
+  \begingroup
+  \definecolor{groupA}{rgb}{0.58,0.82,0.94}
+  \definecolor{groupB}{rgb}{0.99,0.84,0.57}
+  \definecolor{groupC}{rgb}{0.66,0.88,0.77}
+  \definecolor{groupD}{rgb}{0.84,0.77,0.94}
+  \psset{unit=1cm,linewidth=0.65pt,fillstyle=solid}
+  \begin{pspicture}(-0.3,-0.1)(12.3,2.85)
+    \multido{\ix=0+6}{2}{%
+      \rput[bl](\ix,0){%
+        \begin{pspicture}(0,0)(6,2.5)
+        \pspolygon[fillcolor=groupA](0,0)(3,0)(3,2.5)
+        \pspolygon[fillcolor=groupB](0,0)(3,2.5)(0,2.5)
+        \pspolygon[fillcolor=groupC](3,0)(6,0)(6,2.5)
+        \pspolygon[fillcolor=groupD](3,0)(6,2.5)(3,2.5)
+        \end{pspicture}}}
+    \rput(2,0.8){1 (A)}\rput(1,1.7){2 (B)}
+    \rput(5,0.8){3 (C)}\rput(4,1.7){4 (D)}
+    \rput(8,0.8){5 (A)}\rput(7,1.7){6 (B)}
+    \rput(11,0.8){7 (C)}\rput(10,1.7){8 (D)}
+    \psline[linewidth=2pt,linecolor=blue](0,0)(0,2.5)
+    \psline[linewidth=2pt,linecolor=blue](12,0)(12,2.5)
+    \rput(-0.25,1.25){$n$}\rput(12.25,1.25){$n$}
+  \end{pspicture}
+  \endgroup
+  \caption{One period of a strip. Letters indicate color groups. The two
+    end edges belong to the same RWG function $n$, so faces 2 and 7 must
+    have different colors. Faces 1 and 5 may be processed concurrently.}
+  \label{fig:stripcolors}
+\end{figure}
+
+We assign colors to the conflict graph nodes by the following simple algorithm.
+Visit the triangles in mesh order. Exclude the colors of previously
+visited neighbors (i.e. adjacent nodes in the graph) and select the least
+populated remaining color group.
+Since each of the three edges of a
+triangle supports at most one RWG function, then at most three colors
+can be excluded, and four colors always suffice. Note that
+the coloring depends only on the mesh and is reused at all frequencies
+and scan angles.  An example of face coloring is shown in Fig.~\ref{fig:stripcolors}.
+
+Let $C(v)$ be the set of global basis indices supported on source
+triangle $T^v$. For distinct triangles $T^v$ and $T^w$ of the same
+color, $C(v)\cap C(w)=\varnothing$. Otherwise a common index would
+have joined them in the graph. Processing $T^v$ against \emph{all}
+testing triangles writes only columns in $C(v)$. Hence two tasks in
+the same group cannot write the same matrix element, even when they visit the
+same testing triangle. All tasks in one color group must finish before
+the next group starts, since different groups can share columns.
+
+\subsection{From a local block to the global matrix}
+
+Let $b_i(u)$ denote the global RWG index on the edge opposite vertex
+$i$ of testing triangle $T^u$, with zero denoting an unused edge.
+Let $p_i(u)$ be its orientation sign times the Floquet phase factor
+defined earlier in this chapter. Define $L^{uv}_{ij}$ as the contribution
+of local edges $i$ and $j$ with both signed phase factors removed.
+For the impedance matrix this includes any sheet impedance contribution
+on a coincident pair. With $m=b_i(u)$ and $n=b_j(v)$ both nonzero, the
+update for $\mat{Q}\in\{\mat{Z},\mat{Y}\}$ is
+\[
+  \matel{Q}_{mn} \ \longleftarrow\
+  \matel{Q}_{mn} + p_i(u)^*\,L^{uv}_{ij}\,p_j(v).
+\]
+The conjugate on the testing factor follows from the inner product.
+Translated face pairs with the same local vertex ordering can share
+the $3\times3$ block $\{L^{uv}_{ij}\}_{i,j \in 1,2,3}$ even when their global
+indices, orientations or
+boundary phases differ. Applying the signed phases at the last step
+preserves this distinction.
+
+\par\medskip
+\noindent\begin{minipage}{\linewidth}
+\textbf{Assembly procedure.}\quad
+The following pseudocode uses the ordered pair (testing face, source face).
+The integral arrays and any precomputed blocks are read-only during
+the parallel loop.
+\begin{quote}\small
+\begin{verbatim}
+Clear the matrix and prepare the edge indices and signed phases.
+Evaluate the required integrals for each unique pair.
+If storing blocks, form one local block per unique pair.
+For each nonempty color group, in order:
+    In parallel for each source face v in the group:
+        For each testing face u:
+            Find the unique pair associated with (u,v).
+            Fetch its block or form the block from its integrals.
+            Add each active local entry using the update above.
+    Wait for all source faces in this group to finish.
+\end{verbatim}
+\end{quote}
+\end{minipage}
+
+\paragraph{When to store a block.}
+For $\Nf$ triangles and $\Nu$ unique ordered face pairs, a stored
+block is used $\Ru = \Nf^2/\Nu$ times on average. Storing all blocks requires
+$9\Nu$ complex numbers, or $144\Nu$ bytes in double precision. When
+the ratio $\Ru$ is close to unity, evaluating the blocks as needed avoids this
+large storage with little repeated work. \pssfss\ stores blocks when the
+unique-pair search is enabled (via the \codevar{fufp} keyword argument to the
+element constructor) and $\Ru \geq 4$. This empirical
+threshold is independent of the four-color bound. 
+
+
+For example, a strip divided into $12\times125$ rectangles, each split
+along the same diagonal, has $3{,}000$ triangles. In a \pssfss\ benchmark,
+the \intprint{9000000} ordered pairs reduced to \intprint{22908} distinct pairs.
+Each stored block thus served about \intprint{393} pairs on average. For an
+unstructured disk with \intprint{3215} triangles, all \intprint{10336225} pairs
+were distinct. Evaluating those blocks on demand saved approximately
+\qty{1.49}{\giga\byte} of temporary storage.

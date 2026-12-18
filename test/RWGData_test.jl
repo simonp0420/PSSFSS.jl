@@ -6,6 +6,8 @@ using Test
 @testset "Source face coloring" begin
     # The first and fifth faces would receive the same color without this RWG.
     @test PSSFSS.RWG.color_faces(reshape([1, 5], 2, 1), 5) == [[1], [2, 5], [3], [4]]
+    # Face 5 fills all three slots. The last neighbor excludes color 1.
+    @test PSSFSS.RWG.color_faces([2 5 1; 5 3 5], 5) == [[1], [2], [3], [4, 5]]
     @test PSSFSS.RWG.color_faces(zeros(Int, 2, 0), 2) == [[1], [2]]
     @test isempty(PSSFSS.RWG.color_faces(zeros(Int, 2, 0), 0))
 

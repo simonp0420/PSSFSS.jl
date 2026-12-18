@@ -80,27 +80,37 @@ end # mutable struct
 """
     color_faces(bff, nface)
 
-Greedily assign each face to the smallest available group in mesh order.
-Each RWG joins its two supporting faces, including across periodic boundaries.
-At most three edges can constrain a triangle, so four colors suffice.
+Return groups of source faces that can update the matrix concurrently.
+Each column of `bff` joins the two faces supporting one RWG, including
+periodic partners that have different mesh edge indices. Using the RWG
+indices catches conflicts across the unit cell boundary.
+
+Visit faces in mesh order and choose the least populated permissible
+group, breaking ties by color index. At most three RWGs can constrain
+a triangle, so one of four colors is always available. Every face occurs
+once and the two faces of each RWG must belong to different groups.
+Consequently no two sources in a group update the same matrix column.
+See Chapter 7 of the theory document and `benchmark/graph_coloring/DESIGN.md`.
 """
 function color_faces(bff, nface)
     # Only earlier neighbors can constrain a face when it is visited.
-    earlier = Matrix{Int}(undef, 3, nface)
-    degree = zeros(Int, nface)
+    # Pack each column from the top, with zero marking unused slots.
+    earlier = zeros(Int, 3, nface)
     for bf in axes(bff, 2)
         lo, hi = minmax(bff[1, bf], bff[2, bf])
         lo == hi && error("RWG $bf has identical support faces")
-        degree[hi] += 1
-        earlier[degree[hi], hi] = lo
+        k = findfirst(iszero, @view earlier[:, hi])
+        isnothing(k) && error("Face $hi has more than three earlier RWG neighbors")
+        earlier[k, hi] = lo
     end
 
     groups = [Int[] for _ in 1:4]
     colors = Vector{Int}(undef, nface)
     blocked = zeros(Int, 4)  # Last face for which this color was unavailable.
     for face in 1:nface
-        for k in 1:degree[face]
-            blocked[colors[earlier[k, face]]] = face
+        for neighbor in @view earlier[:, face]
+            iszero(neighbor) && break
+            blocked[colors[neighbor]] = face
         end
         best = 0
         for c in 1:4
@@ -124,15 +134,13 @@ end
 
 
 """
-    setup_rwg(sheet::RWGSheet)::RWGdata
+    setup_rwg(sheet::RWGSheet, leafsize::Int=9)::RWGData
 
-This function accepts the sheet geometry data structure as created
-by the function `get_sheet_data` and creates a instance of `RWGdata` as the
-function return value.  When `sheet.fufp` is `true`, it directs this
-function to search for unique face pairs.  This search can be time consuming
-and thus the default action, when `sheet.fufp` is .false.,
-is to skip the search.  The tradeoff is the greater time needed to fill the
-interaction matrix when all face pairs are considered unique.
+Build the RWG connectivity, source-face coloring and ordered face-pair map.
+When `sheet.fufp` is true, search for equivalent face pairs to share their
+integrals. Otherwise assign a separate index to every ordered pair.
+Both paths use the same coloring. The fill routines decide separately
+whether to store local interaction blocks.
 """
 function setup_rwg(sheet::RWGSheet, leafsize::Int=9)::RWGData
     tol = 1.e-5 # Comparison tolerance
