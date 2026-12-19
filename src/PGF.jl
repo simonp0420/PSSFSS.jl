@@ -53,6 +53,72 @@ theory documentation.
               the theory documentation.
 """
 function jksums(uρ⃗₀₀, ψ₁, ψ₂, us⃗₁, us⃗₂, extract, convtest=1e-8)
+    return jksums(uρ⃗₀₀, (us⃗₁, us⃗₂, ψ₁, ψ₂), extract, convtest)
+end
+
+# Shared by all face pairs of one fresh spatial fill. The first r-1
+# square rings contain 4r(r-1) points, in Ring iteration order.
+"""
+    SpatialLattice
+
+Lattice data shared by all face pairs in one spatial fill.
+
+## Fields
+
+- `shifts`: Scaled lattice translations in ring order.
+- `sines`, `cosines`: Sines and cosines of the translation phases.
+  Both arrays are empty when both incremental phases are zero.
+"""
+struct SpatialLattice
+    shifts::Vector{SV2}
+    sines::Vector{Float64}
+    cosines::Vector{Float64}
+end
+
+"""
+    SpatialLattice(us₁, us₂, ψ₁, ψ₂)
+
+## Arguments:
+
+- `us₁`, `us₂`: Direct lattice vectors multiplied by the smoothing parameter `u`.
+- `ψ₁`, `ψ₂`: Unit cell incremental phase shifts in radians.
+
+## Return values
+
+A `SpatialLattice` with translations and phase data through ring `jkringmax`.
+"""
+function SpatialLattice(us₁, us₂, ψ₁, ψ₂)
+    count = 4jkringmax * (jkringmax + 1)
+    shifts = Vector{SV2}(undef, count)
+    normal = iszero(ψ₁) && iszero(ψ₂)
+    sines = Vector{Float64}(undef, normal ? 0 : count)
+    cosines = similar(sines)
+    k = 0
+    for r in 1:jkringmax, (m, n) in Ring(r)
+        k += 1
+        shifts[k] = m * us₁ + n * us₂
+        if !normal
+            sines[k], cosines[k] = SLEEFPirates.sincos_fast(-(m*ψ₁ + n*ψ₂))
+        end
+    end
+    return SpatialLattice(shifts, sines, cosines)
+end
+
+"""
+    jksums(uρ⃗₀₀, lattice, extract, convtest=1e-8) --> (jsum, ksum)
+
+## Arguments:
+
+- `uρ⃗₀₀`: Observation vector minus source vector, scaled by `u`.
+- `lattice`: A `SpatialLattice` or the tuple `(us⃗₁, us⃗₂, ψ₁, ψ₂)`.
+- `extract`: If true, extract the singularity from the J sum.
+- `convtest`: Relative convergence tolerance for both sums.
+
+## Return values
+
+- `jsum`, `ksum`: Complex sums in Equations (7.32c) and (7.32d), respectively.
+"""
+function jksums(uρ⃗₀₀, lattice, extract, convtest=1e-8)
     rmin = 5 # min number rings to sum over
     small = 1e-5  # Test value for small-argument approximation
 
@@ -73,9 +139,10 @@ function jksums(uρ⃗₀₀, ψ₁, ψ₂, us⃗₁, us⃗₂, extract, convtes
     rsave = 0
     conv = 0.0
     converged = false # Establish scope outside loop
+    distances = lattice isa SpatialLattice ? last(tlv[]) : nothing
     for r in 1:jkringmax
         rsave = r
-        jring, kring = _jkring(r, uρ⃗₀₀, us⃗₁, us⃗₂, ψ₁, ψ₂)
+        jring, kring = _jkring(r, uρ⃗₀₀, lattice, distances)
         jsum += jring
         ksum += kring
         # Test for convergence if we're far enough along:
@@ -89,6 +156,45 @@ function jksums(uρ⃗₀₀, ψ₁, ψ₂, us⃗₁, us⃗₂, extract, convtes
     return (jsum, ksum)
 end
 
+"""
+    _jkring(r, x, args::Tuple, nothing) --> (jring, kring)
+
+## Arguments:
+
+- `r`, `x`: Ring number and scaled observation-minus-source vector.
+- `args`: Tuple `(us⃗₁, us⃗₂, ψ₁, ψ₂)` passed to the original ring method.
+- `nothing`: No distance buffer supplied by the caller.
+
+## Return values
+
+- `jring`, `kring`: Complex contributions of ring `r` to the J and K sums.
+"""
+_jkring(r, x, args::Tuple, ::Nothing) = _jkring(r, x, args...)
+
+"""
+    _jkring(r, x, lattice::SpatialLattice, distances=last(tlv[])) --> (jring, kring)
+
+## Arguments:
+
+- `r`, `x`: Ring number and scaled observation-minus-source vector.
+- `lattice`: Precomputed translations and phase data.
+- `distances`: Scratch buffer of at least `8r` entries, overwritten on each call.
+  By default, reuse task-local storage.
+
+## Return values
+
+- `jring`, `kring`: Complex contributions of ring `r` to the J and K sums.
+"""
+function _jkring(r::Int, x::SV2, lattice::SpatialLattice, distances=last(tlv[]))
+    offset = 4r * (r - 1)
+    # Scaled distances in practical meshes can be squared without overflow or underflow.
+    @inbounds for i in 1:8r
+        dx, dy = x - lattice.shifts[offset + i]
+        distances[i] = sqrt(dx * dx + dy * dy)
+    end
+    return _sumring(r, distances, isempty(lattice.sines), lattice, offset)
+end
+
 function _jkring(r::Int, uρ⃗₀₀::SV2, us⃗₁::SV2, us⃗₂::SV2, ψ₁::Float64, ψ₂::Float64)
     ringphs, ringuρₘₙ = tlv[]
     @inbounds for (i, mn) in enumerate(Ring(r))
@@ -97,7 +203,25 @@ function _jkring(r::Int, uρ⃗₀₀::SV2, us⃗₁::SV2, us⃗₂::SV2, ψ₁:
         ringuρₘₙ[i] = uρₘₙ
         ringphs[i] = -(m*ψ₁ + n*ψ₂)
     end
-    if iszero(ψ₁) && iszero(ψ₂)
+    return _sumring(r, ringuρₘₙ, iszero(ψ₁) && iszero(ψ₂), ringphs, 0)
+end
+
+"""
+    _sumring(r, ringuρₘₙ, normal, phases, offset) --> (jring, kring)
+
+## Arguments:
+
+- `r`, `ringuρₘₙ`: Ring number and its `8r` scaled distances in ring order.
+- `normal`: If true, all phase factors are unity.
+- `phases`: A `SpatialLattice` or the ring's phase angles in radians.
+- `offset`: Number of entries preceding this ring in the lattice tables.
+
+## Return values
+
+- `jring`, `kring`: Complex contributions of ring `r` to the J and K sums.
+"""
+@inline function _sumring(r, ringuρₘₙ, normal, phases, offset)
+    if normal
         jring_r = kring_r = zero(Float64)
         @inbounds @simd for i in 1:8r
             term_r = SLEEFPirates.exp(-ringuρₘₙ[i])
@@ -110,7 +234,11 @@ function _jkring(r::Int, uρ⃗₀₀::SV2, us⃗₁::SV2, us⃗₂::SV2, ψ₁:
         jring_r = kring_r = jring_i = kring_i = zero(Float64)
         @inbounds @simd for i in 1:8r
             e = SLEEFPirates.exp(-ringuρₘₙ[i])
-            s, c = SLEEFPirates.sincos_fast(ringphs[i])
+            s, c = if phases isa SpatialLattice
+                phases.sines[offset + i], phases.cosines[offset + i]
+            else
+                SLEEFPirates.sincos_fast(phases[i])
+            end
             term_r = e * c
             term_i = e * s
             kring_r += term_r

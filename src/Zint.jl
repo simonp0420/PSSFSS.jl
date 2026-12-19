@@ -4,11 +4,11 @@ using StaticArrays: SVector, MVector, @SVector
 using ..Sheets: SV2, RWGSheet
 using ..Layers: Layer
 using ..RWG: RWGData
-using ..PGF: jksums, jkringmax
+using ..PGF: jksums, SpatialLattice
 using LinearAlgebra: ⋅, norm, ×
 using ..UnitVectors: ẑ
 using Statistics: mean
-using OhMyThreads: @tasks, @set, DynamicScheduler, StaticScheduler
+using OhMyThreads: @tasks, @set, GreedyScheduler
 
 export filljk!, zint
 
@@ -62,24 +62,11 @@ function filljk!(metal::RWGSheet, rwgdat::RWGData, closed::Bool)
 
     nface = size(metal.fe, 2) # Number of faces in triangulated sheet.
     nufp = rwgdat.nufp # Number of unique face pairs
-    J = nufp == length(metal.J) ? metal.J : zeros(ComplexF64, nufp)
-    J .= zero(ComplexF64)
-    J_ξ = nufp == length(metal.J_ξ) ? metal.J_ξ : zeros(ComplexF64, nufp)
-    J_ξ .= zero(ComplexF64)
-    J_η = nufp == length(metal.J_η) ? metal.J_η : zeros(ComplexF64, nufp)
-    J_η .= zero(ComplexF64)
-    K = nufp == length(metal.K) ? metal.K : zeros(ComplexF64, nufp)
-    K .= zero(ComplexF64)
-    K_ξ = nufp == length(metal.K_ξ) ? metal.K_ξ : zeros(ComplexF64, nufp)
-    K_ξ .= zero(ComplexF64)
-    K_η = nufp == length(metal.K_η) ? metal.K_η : zeros(ComplexF64, nufp)
-    K_η .= zero(ComplexF64)
-    ρ_r = length(metal.ρ_r) == nufp ? metal.ρ_r : zeros(typeof(SV2(0.0, 0.0)), nufp)
-    for k in eachindex(ρ_r)
-        ρ_r[k] = SV2(0.0,0.0)
-    end
-    rinv = length(metal.rinv) == nufp ? metal.rinv : zeros(Float64, nufp)
-    rinv .= zero(eltype(rinv))
+    # Each pair overwrites all eight outputs, including when extraction is off.
+    buffer(a) = length(a) == nufp ? a : similar(a, nufp)
+    J, J_ξ, J_η = buffer(metal.J), buffer(metal.J_ξ), buffer(metal.J_η)
+    K, K_ξ, K_η = buffer(metal.K), buffer(metal.K_ξ), buffer(metal.K_η)
+    ρ_r, rinv = buffer(metal.ρ_r), buffer(metal.rinv)
 
     i2s = CartesianIndices((nface, nface))
 
@@ -87,11 +74,12 @@ function filljk!(metal::RWGSheet, rwgdat::RWGData, closed::Bool)
     #                 # are consistent with metal's length units.
     us1 = ulocal * metal.s₁
     us2 = ulocal * metal.s₂
+    lattice = SpatialLattice(us1, us2, metal.ψ₁, metal.ψ₂)
 
     nthr = Threads.nthreads()
-    nchunks = 2 * nthr
+    nchunks = 32 * nthr
     @tasks for iufp in 1:rwgdat.nufp   # Loop over each unique face pair
-        @set scheduler=(DynamicScheduler(; nchunks))
+        @set scheduler=(GreedyScheduler(; ntasks=nthr, nchunks, split=:consecutive))
 
         ifmifs = rwgdat.ufp2fp[iufp][1]  # Obtain index into face/face matrix
         rowcol = i2s[ifmifs]
@@ -115,23 +103,30 @@ function filljk!(metal::RWGSheet, rwgdat::RWGData, closed::Bool)
         rm = vtxcrd(ifm, metal) # observation triangle vertex coordinates
         rmc = mean(rm) # observation face centroid (meters)
 
+        j0 = jξ = jη = zero(ComplexF64)
+        k0 = kξ = kη = zero(ComplexF64)
         @inbounds for i ∈ eachindex(ξ)   # Loop for numerical integration
             rt = rs[1] + rs21 * ξ[i] + rs31 * η[i] # Source point
             uρ00 = ulocal * (rmc - rt)
-            Jsum, Ksum = jksums(uρ00, metal.ψ₁, metal.ψ₂, us1, us2, clsflg) # spatial sums
+            Jsum, Ksum = jksums(uρ00, lattice, clsflg)
             # Accumulate results of numerical integration:
             Jsumwght = Jsum * wght[i]
-            J_ξ[iufp] += Jsumwght * ξ[i]
-            J_η[iufp] += Jsumwght * η[i]
-            J[iufp] += Jsumwght
+            jξ += Jsumwght * ξ[i]
+            jη += Jsumwght * η[i]
+            j0 += Jsumwght
             Ksumwght = Ksum * wght[i]
-            K_ξ[iufp] += Ksumwght * ξ[i]
-            K_η[iufp] += Ksumwght * η[i]
-            K[iufp] += Ksumwght
+            kξ += Ksumwght * ξ[i]
+            kη += Ksumwght * η[i]
+            k0 += Ksumwght
         end
+        J[iufp], J_ξ[iufp], J_η[iufp] = j0, jξ, jη
+        K[iufp], K_ξ[iufp], K_η[iufp] = k0, kξ, kη
+
+        ρr = zero(SV2)
+        ri = 0.0
         if clsflg
             # compute closed-form of singular integrals from Eqs (B.3)
-            @inbounds @simd for i ∈ 1:3  # Loop over sides of source triangle
+            @inbounds for i ∈ 1:3  # Keep the edge sums in source order.
                 ip1 = next[i]  # Next edge in cyclic list.
                 # Find components of l, unit tangent vector to edge #i
                 lvec = rs[ip1] - rs[i]
@@ -158,18 +153,16 @@ function filljk!(metal::RWGSheet, rwgdat::RWGData, closed::Bool)
                     factor = lp * pplus - lm * pminus
                 else
                     factor = p0 * log((pplus + lp) / (pminus + lm))
-                    rinv[iufp] += factor
+                    ri += factor
                     factor = factor * p0 + pplus * lp - pminus * lm
                 end
-                ρ_r[iufp] += uvec * factor
+                ρr += uvec * factor
             end
-            ρ_r[iufp] *= 0.5
-            # rinv is now the quantity defined in (B.3a)
-            # ρ_r is now the quantity defined in (B.3b)
-            ρ_r[iufp] /= area2  # Make it unitless
-            rinv[iufp] /= (area2 * ulocal) # Make it unitless
+            ρr *= 0.5
+            ρr /= area2
+            ri /= (area2 * ulocal)
         end
-
+        ρ_r[iufp], rinv[iufp] = ρr, ri
     end
 
     metal.J = J

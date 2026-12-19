@@ -7,6 +7,23 @@ using PSSFSS.PGF: direct_electric_modal_series, direct_magnetic_modal_series, jk
 using Logging: Error, ConsoleLogger, default_metafmt, global_logger
 using Test
 
+@testset "Tabulated spatial rings" begin
+    pgf = PSSFSS.PGF
+    a, b = SV2(3.1, 0.0), SV2(0.6, 2.9)
+    x = SV2(-0.125, 0.33)
+    for (p, q) in ((0.0, -0.0), (1.2, 0.0), (0.0, -0.7), (1.2, -0.7))
+        table = pgf.SpatialLattice(a, b, p, q)
+        @test isempty(table.sines) == isempty(table.cosines) == (iszero(p) && iszero(q))
+        for r in 1:pgf.jkringmax
+            @test pgf._jkring(r, x, table) === pgf._jkring(r, x, a, b, p, q)
+        end
+        for extract in (false, true)
+            @test jksums(x, table, extract) === jksums(x, p, q, a, b, extract)
+        end
+        @test jksums(zero(x), table, true) === jksums(zero(x), p, q, a, b, true)
+    end
+end
+
 
 
 testlogger = ConsoleLogger(stderr, Error,

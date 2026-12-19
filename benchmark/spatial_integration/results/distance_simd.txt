@@ -1,0 +1,22 @@
+Julia 1.13.4, raptorlake
+Main.Distance.G2.PGF
+vsqrtsd	xmm3, xmm2, xmm2
+vsqrtsd	xmm2, xmm1, xmm1
+vsqrtsd	xmm2, xmm1, xmm1
+vsqrtsd	xmm2, xmm1, xmm1
+vsqrtsd	xmm2, xmm1, xmm1
+vsqrtpd	ymm5, ymm1
+vsqrtpd	ymm11, ymm8
+vsqrtpd	ymm12, ymm9
+vsqrtpd	ymm13, ymm10
+vsqrtpd	ymm14, ymm1
+vsqrtsd	xmm5, xmm4, xmm4
+vsqrtsd	xmm1, xmm1, xmm1
+vsqrtpd	ymm6, ymm6
+vsqrtpd	ymm4, ymm4
+Main.Distance.G4.PGF
+vsqrtsd	xmm1, xmm1, xmm1
+vsqrtsd	xmm1, xmm1, xmm1
+vsqrtsd	xmm1, xmm1, xmm1
+vsqrtsd	xmm1, xmm1, xmm1
+vsqrtpd	ymm2, ymm2
