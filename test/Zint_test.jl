@@ -100,3 +100,32 @@ conv = 1e-7
         @test norm((sheet.ρ_r[iufp] - ρ_r_duffy) / ρ_r_duffy) < conv
     end
 end
+
+@testset "Spatial output allocation and reuse" begin
+    fields = (:J, :J_ξ, :J_η, :K, :K_ξ, :K_η, :ρ_r, :rinv)
+    outputs() = map(k -> getproperty(sheet, k), fields)
+    closed_ref = map(copy, outputs())
+
+    # Force fresh storage with extraction disabled for nonself pairs.
+    foreach(empty!, outputs())
+    filljk!(sheet, rwgdata, false)
+    buffers = outputs()
+    @test all(a -> length(a) == nufp, buffers)
+    @test all(eachindex(rwgdata.ufp2fp)) do k
+        m, s = Tuple(i2s[first(rwgdata.ufp2fp[k])])
+        if m == s
+            all(a[k] === b[k] for (a,b) in zip(buffers,closed_ref))
+        else
+            sheet.rinv[k] === 0.0 && sheet.ρ_r[k] === zero(eltype(sheet.ρ_r))
+        end
+    end
+    open_ref = map(copy, buffers)
+    for (closed, reference) in ((true, closed_ref), (false, open_ref))
+        for a in buffers
+            fill!(reinterpret(Float64, a), NaN)
+        end
+        filljk!(sheet, rwgdata, closed)
+        @test all(a === b for (a,b) in zip(outputs(),buffers))
+        @test all(reinterpret(UInt8,a) == reinterpret(UInt8,b) for (a,b) in zip(outputs(),reference))
+    end
+end

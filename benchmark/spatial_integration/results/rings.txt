@@ -1,0 +1,169 @@
+disk_xy
+ Count  Overhead File                    Line Function
+ =====  ======== ====                    ==== ========
+    10         0 @PSSFSS\src\PGF.jl       98 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+    10         0 @PSSFSS\src\Rings.jl     46 iterate
+    10         0 @SLEEFPirates\src\trig.jl  409 sincos_fast
+    10        10 @Base\promotion.jl      641 ==
+    10         0 @SLEEFPirates\src\trig.jl  387 sincos_fast
+    10        10 @Base\float.jl          622 <
+    10         0 @Base\complex.jl        416 cdiv
+    11         0 @VectorizationBase\src\special\exp.jl  785 vexp_generic_core
+    11         0 @VectorizationBase\src\special\exp.jl  396 fast_fma
+    11         0 @PSSFSS\src\PGF.jl      115 macro expansion
+    11         0 @Base\complex.jl        407 /(z::ComplexF64, w::ComplexF64)
+    12         0 @LinearAlgebra\src\generic.jl  572 norm_sqr
+    12         0 @Base\number.jl         233 abs2
+    12         0 @Base\math.jl           790 _hypot(x::Float64, y::Float64)
+    13         0 @Base\array.jl         1020 setindex!
+    13        13 @Base\array.jl         1025 _setindex!
+    13         0 @PSSFSS\src\PGF.jl      118 macro expansion
+    13         0 @Base\number.jl         299 inv
+    14         0 @PSSFSS\src\PGF.jl       79 jksums(uρ⃗₀₀::StaticArraysCore.SVe…
+    14         0 @Base\complex.jl        288 +
+    14         0 @VectorizationBase\src\special\exp.jl  795 vexp_generic_core
+    15        15 @Base\floatfuncs.jl     374 fma
+    15        15 @Base\tuple.jl          545 _eq
+    16         0 @Base\tuple.jl          540 ==
+    17         0 @SLEEFPirates\src\trig.jl  411 sincos_fast
+    17        17 @Base\iddict.jl         169 get!(default::TaskLocalValues.var…
+    18         0 @PSSFSS\src\PGF.jl      114 macro expansion
+    18        18 @Base\float.jl          490 -
+    20        20 @Base\float.jl          495 /
+    21         0 @Base\promotion.jl      404 promote
+    21         0 @Base\promotion.jl      379 _promote
+    21         0 @Base\number.jl           7 convert
+    21        21 @Base\float.jl          245 Float64
+    21         0 @Base\float.jl          708 isnan
+    21         0 @Base\operators.jl      320 !=
+    21        21 @Base\float.jl          621 ==
+    24         0 @StaticArrays\src\linalg.jl  329 macro expansion
+    24         1 @TaskLocalValues\…rc\TaskLocalValues.jl   22 getindex
+    26         0 @SLEEFPirates\src\trig.jl  412 sincos_fast
+    26         0 @SLEEFPirates\src\estrin.jl   69 evalpoly
+    27         0 @Base\complex.jl        277 abs
+    27         0 @Base\math.jl           746 hypot
+    28         0 @PSSFSS\src\PGF.jl       93 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+    28         0 @SLEEFPirates\src\trig.jl  406 sincos_fast
+    28        28 @Base\float.jl          417 unsafe_trunc
+    34         0 @StaticArrays\src\linalg.jl   21 *
+    34         0 @StaticArrays\src\mapreduce.jl   33 map
+    34         0 @StaticArrays\src\linalg.jl   21 #*##0
+    37         0 @VectorizationBase\src\special\exp.jl  802 vexp_generic
+    38         0 @Base\promotion.jl      434 *
+    41         0 @StaticArrays\src\mapreduce.jl   42 _map
+    41         0 @StaticArrays\src\mapreduce.jl   77 macro expansion
+    43         0 @SLEEFPirates\src\trig.jl  410 sincos_fast
+    43        43 @Base\float.jl          493 -
+    45         0 @VectorizationBase\src\special\exp.jl  765 vexp
+    45         0 @VectorizationBase\src\special\exp.jl  836 vexp
+    46         0 @Base\iterators.jl      203 iterate
+    47        47 @Base\int.jl             87 +
+    49         1 @PSSFSS\src\PGF.jl       83 jksums(uρ⃗₀₀::StaticArraysCore.SVe…
+    51         5 @PSSFSS\src\PGF.jl       99 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+    53        53 @Base\float.jl          492 +
+    53         0 @Base\float.jl          711 isfinite
+    59         0 @PSSFSS\src\PGF.jl      112 macro expansion
+    67         0 @SLEEFPirates\src\trig.jl  402 sincos_fast
+    67         0 @SLEEFPirates\src\trig.jl  363 sincos_b_kernel
+    73        73 @Base\essentials.jl     854 ifelse
+    76        75 @Base\float.jl          494 *
+    79        18 @StaticArrays\src\linalg.jl  331 macro expansion
+    89         0 @SLEEFPirates\src\trig.jl  395 sincos_fast
+    89         0 @SLEEFPirates\src\trig.jl  345 sincos_a_kernel
+   103         0 @StaticArrays\src\linalg.jl  318 norm
+   103         0 @StaticArrays\src\linalg.jl  319 _norm
+   144         0 @PSSFSS\src\PGF.jl       96 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+   156         0 @SLEEFPirates\src\estrin.jl   79 evalpoly
+   182       182 @Base\float.jl          497 muladd
+   317         0 @PSSFSS\src\PGF.jl      113 macro expansion
+   437         0 @Base\simdloop.jl        77 macro expansion
+   441         0 @PSSFSS\src\PGF.jl      111 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+   697         0 @PSSFSS\src\PGF.jl       78 jksums(uρ⃗₀₀::StaticArraysCore.SVe…
+   765         0 @PSSFSS\src\Zint.jl     121 macro expansion
+   765         0 @PSSFSS\src\PGF.jl       56 jksums
+   775         0 @StableTasks\src\internals.jl  115 (::OhMyThreads.Implementation.var…
+   775         0 @OhMyThreads\src\implementation.jl  166 #_tmapreduce##4
+   775         0 @Base\reducedim.jl      330 mapreduce
+   775         0 @Base\reducedim.jl      330 #mapreduce#740
+   775         0 @Base\reducedim.jl      342 _mapreduce_dim
+   775         0 @OhMyThreads\src\macro_impl.jl   96 (::PSSFSS.Zint.var"#filljk!##0#fi…
+Total snapshots: 775. Utilization: 100% across all threads and tasks. Use the `groupby` kwarg to break down by thread and/or task.
+disk_normal
+ Count  Overhead File                    Line Function
+ =====  ======== ====                    ==== ========
+    10         0 @StaticArrays\src\mapreduce.jl   39 map
+    10        10 @PSSFSS\src\PGF.jl       92 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+    10         0 @Base\complex.jl        452 robust_cdiv1
+    10         0 @VectorizationBase\src\special\exp.jl  803 vexp_generic
+    11         0 @PSSFSS\src\PGF.jl       97 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+    11         0 @PSSFSS\src\Rings.jl     46 iterate
+    12         0 @VectorizationBase\src\special\exp.jl  792 vexp_generic_core
+    12         0 @VectorizationBase\src\special\exp.jl  780 vexp_generic_core
+    13        13 @Base\int.jl             87 +
+    13         0 @Base\complex.jl        407 /(z::ComplexF64, w::ComplexF64)
+    13         0 @Base\complex.jl        416 cdiv
+    14        14 @Base\simdloop.jl        75 macro expansion
+    14         0 @LinearAlgebra\src\generic.jl  572 norm_sqr
+    14         0 @Base\number.jl         233 abs2
+    14        14 @Base\iddict.jl         169 get!(default::TaskLocalValues.var…
+    14        14 @Base\float.jl          623 <=
+    15         0 @PSSFSS\src\PGF.jl       98 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+    16         1 @TaskLocalValues\…rc\TaskLocalValues.jl   22 getindex
+    16        16 @Base\float.jl          622 <
+    17         0 @PSSFSS\src\PGF.jl       79 jksums(uρ⃗₀₀::StaticArraysCore.SVe…
+    17         0 @Base\complex.jl        288 +
+    18         0 @Base\array.jl         1020 setindex!
+    18        18 @Base\array.jl         1025 _setindex!
+    18         0 @VectorizationBase\src\special\exp.jl  787 vexp_generic_core
+    18         0 @VectorizationBase\…intrin\memory_addr.jl 1265 vload
+    18         0 @VectorizationBase\…rs\stridedpointers.jl   94 _vload
+    18         0 @VectorizationBase\…intrin\memory_addr.jl 1184 __vload
+    18        18 @VectorizationBase\…intrin\memory_addr.jl 1184 macro expansion
+    20         0 @PSSFSS\src\PGF.jl       93 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+    20        20 @Base\tuple.jl          545 _eq
+    20         0 @VectorizationBase\src\special\exp.jl  805 vexp_generic
+    22        22 @Base\essentials.jl     854 ifelse
+    23         0 @Base\tuple.jl          540 ==
+    24        24 @Base\float.jl          497 muladd
+    27         0 @Base\promotion.jl      404 promote
+    27         0 @Base\promotion.jl      379 _promote
+    27         0 @Base\number.jl           7 convert
+    27        27 @Base\float.jl          245 Float64
+    28         0 @StaticArrays\src\linalg.jl  329 macro expansion
+    37         1 @PSSFSS\src\PGF.jl       83 jksums(uρ⃗₀₀::StaticArraysCore.SVe…
+    39         0 @Base\float.jl          708 isnan
+    39         0 @Base\operators.jl      320 !=
+    39        39 @Base\float.jl          621 ==
+    41        40 @Base\float.jl          492 +
+    46         0 @StaticArrays\src\linalg.jl   21 *
+    46         0 @StaticArrays\src\mapreduce.jl   33 map
+    46         0 @StaticArrays\src\linalg.jl   21 #*##0
+    47        47 @Base\float.jl          494 *
+    51         0 @Base\promotion.jl      434 *
+    51        51 @Base\float.jl          493 -
+    54         0 @Base\iterators.jl      203 iterate
+    56         0 @StaticArrays\src\mapreduce.jl   42 _map
+    56         0 @StaticArrays\src\mapreduce.jl   77 macro expansion
+    60         0 @VectorizationBase\src\special\exp.jl  802 vexp_generic
+    65        11 @PSSFSS\src\PGF.jl       99 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+    76         0 @Base\float.jl          711 isfinite
+    99         0 @VectorizationBase\src\special\exp.jl  765 vexp
+    99         0 @VectorizationBase\src\special\exp.jl  836 vexp
+   104         0 @PSSFSS\src\PGF.jl      103 macro expansion
+   112        22 @StaticArrays\src\linalg.jl  331 macro expansion
+   113         0 @Base\simdloop.jl        77 macro expansion
+   133         0 @PSSFSS\src\PGF.jl      102 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+   140         0 @StaticArrays\src\linalg.jl  318 norm
+   140         0 @StaticArrays\src\linalg.jl  319 _norm
+   194         0 @PSSFSS\src\PGF.jl       96 _jkring(r::Int64, uρ⃗₀₀::StaticArr…
+   453         1 @PSSFSS\src\PGF.jl       78 jksums(uρ⃗₀₀::StaticArraysCore.SVe…
+   519         0 @PSSFSS\src\Zint.jl     121 macro expansion
+   519         0 @PSSFSS\src\PGF.jl       56 jksums
+   523         0 @StableTasks\src\internals.jl  115 (::OhMyThreads.Implementation.var…
+   523         0 @OhMyThreads\src\implementation.jl  166 #_tmapreduce##4
+   523         0 @Base\reducedim.jl      330 mapreduce
+   523         0 @Base\reducedim.jl      330 #mapreduce#740
+   523         0 @Base\reducedim.jl      342 _mapreduce_dim
+   523         0 @OhMyThreads\src\macro_impl.jl   96 (::PSSFSS.Zint.var"#filljk!##0#fi…
+Total snapshots: 523. Utilization: 100% across all threads and tasks. Use the `groupby` kwarg to break down by thread and/or task.
