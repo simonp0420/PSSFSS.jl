@@ -142,7 +142,7 @@
 # the same group write to different matrix columns. This applies to both
 # electric and magnetic currents. Existing input files need no changes.
 # Start Julia with multiple threads (highly recommended!)
-(for example, `julia -t auto,auto`) to use parallel assembly.
+# (for example, `julia -t auto,auto`) to use parallel assembly.
 #
 # On a regular mesh, many pairs of triangles can be translations of one
 # another. The sheet option `fufp=true` asks PSSFSS to find these pairs
