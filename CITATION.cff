@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use PSSFSS in your research, please cite the following article."
+title: "PSSFSS.jl"
+type: software
+authors:
+  - family-names: Simon
+    given-names: Peter S.
+repository-code: "https://github.com/simonp0420/PSSFSS.jl"
+
+preferred-citation:
+  type: article
+  authors:
+    - family-names: Simon
+      given-names: Peter S.
+  title: "PSSFSS—An Open-source Code for Analysis of Polarization and Frequency Selective Surfaces"
+  journal: "The Applied Computational Electromagnetics Society Journal (ACES)"
+  volume: 39
+  issue: 2
+  start: 139
+  end: 148
+  year: 2024
+  month: 2
+  doi: "10.13052/2024.ACES.J.390207"

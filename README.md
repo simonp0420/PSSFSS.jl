@@ -5,7 +5,7 @@
 |:--------:|:---------------:|:-------:|
 |[![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://simonp0420.github.io/PSSFSS.jl/stable/manual)  [![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://simonp0420.github.io/PSSFSS.jl/dev/manual)| [![Build Status](https://github.com/simonp0420/PSSFSS.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/simonp0420/PSSFSS.jl/actions/workflows/CI.yml?query=branch%3Amain) | [![codecov.io](https://codecov.io/github/simonp0420/PSSFSS.jl/coverage.svg?branch=main)](https://codecov.io/github/simonp0420/PSSFSS.jl?branch=main) |
 
-`PSSFSS` is a Julia package (Python users should check out [pyPSSFSS](https://github.com/simonp0420/pypssfss)) for analyzing or designing planar [metasurfaces](https://en.wikipedia.org/wiki/Electromagnetic_metasurface), 
+`PSSFSS` is a Julia package (Python users should check out [pyPSSFSS](https://github.com/simonp0420/pypssfss)) for analyzing or designing planar [metasurfaces](https://en.wikipedia.org/wiki/Electromagnetic_metasurface),
 [polarization selective surfaces](https://scholar.google.com/scholar?hl=en&as_sdt=0%2C5&q=polarization+selective+surface&btnG=) (PSSs), [frequency selective surfaces](https://en.wikipedia.org/wiki/Frequency_selective_surface) (FSSs),
 [reflectarray](https://en.wikipedia.org/wiki/Reflectarray_antennahttps://en.wikipedia.org/wiki/Reflectarray_antenna) elements,
 [radomes](https://en.wikipedia.org/wiki/Radome), and similar structures.  Based on a rigorous periodic moment method (PMM) analysis method,
@@ -24,14 +24,14 @@ the user then invokes the `analyze` function to perform the analysis.  Post-proc
 
 ## Features
 
-* Designed to be useful and accessible to working engineers.
-* Many example analysis scripts are provided in the extensive [user manual](https://simonp0420.github.io/PSSFSS.jl/stable/manual). 
+* Designed to be useful and accessible to both students and working engineers.
+* Many example analysis scripts are provided in the extensive [user manual](https://simonp0420.github.io/PSSFSS.jl/stable/manual).
 * Accommodates planar FSS/PSS surfaces with no limits to number of dielectric layers or FSS/PSS sheets.
-* Automatically chooses number of modes needed for cascading multiple FSS/PSS sheets using
+* Automatically chooses number of modes needed for rigorously cascading multiple FSS/PSS sheets sharing a common lattice using
   generalized scattering matrices (GSMs).
 * Supports (approximate) cascading multiple sheets of different periodicities, as in a multilayer
   meanderline polarizer.
-* Simple specification of geometry to be analyzed.
+* Simple specification of geometry to be analyzed using parameterized FSS element models.
 * Solution of mixed-potential integral equation using Rao-Wilton-Glisson triangle subdomain basis functions
   and multi-threaded method of moments.
 * Fast analysis for frequency sweeps using an extremely robust rational function interpolation algorithm.
@@ -45,7 +45,8 @@ the user then invokes the `analyze` function to perform the analysis.  Post-proc
     * Delta insertion phase delay (ΔIPD)
     * Delta insertion loss (ΔIL)
     * Axial ratio
-* Analysis results can be exported to TICRA-compatible TEP (tabulated electrical properties) files.
+* Analysis results can be exported to TICRA-compatible TEP (tabulated electrical properties) files, or
+  HFSS SBR+ Fresnel tables.
 
 ## Limitations
 
@@ -76,9 +77,9 @@ the user then invokes the `analyze` function to perform the analysis.  Post-proc
 - Version 1.13: Added `write_sheet_data` function.
 - Version 1.14: Additional built-in frequency and length units (THz, kHz, micron, μm), and support for any Unitful length or frequency quantities.
 - Version 1.14.1 and 1.14.2: Corrected longstanding bug in translating an element's location.  Thanks to [JoelKartchner](https://github.com/JoelKartchner) for this fix.
-- **Unreleased** — PSSFSS now uses graph coloring to assemble impedance and admittance
-  matrices in parallel without locking matrix entries. Existing analyses use the new
-  method automatically. See the [large-mesh benchmarks](benchmark/graph_coloring/results/large_28.md).
+- Version 1.15: Performance improvements to spatial integration and parallel MoM matrix assembly reduced end-to-end execution
+  times by 16–58% across six representative frequency-sweep benchmarks, with speedups exceeding 2× for oblique-incidence
+  problems where matrix fill dominates execution time.
 
 ## Installation
 You can obtain and install PSSFSS using Julia's Pkg REPL-mode (hitting `]` as the first character at the command prompt):
@@ -111,7 +112,7 @@ or use this BibTeX entry:
   title={{PSSFSS}---An Open-source Code for Analysis of Polarization and Frequency Selective Surfaces},
   volume={39},
   url={https://journals.riverpublishers.com/index.php/ACES/article/view/22443},
-  DOI={https://doi.org/10.13052/2024.ACES.J.390207},
+  doi={10.13052/2024.ACES.J.390207},
   number={02},
   journal={The Applied Computational Electromagnetics Society Journal (ACES)},
   author={Simon, Peter S.},
